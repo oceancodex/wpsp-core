@@ -85,19 +85,19 @@ class Actions extends BaseRoute {
 				 * - updatePost($post_id, $post, $update, Request $request, TestService $testService)
 				 * - updatePost(TestService $testService, $post_id, $post, $update, Request $request)
 				 */
-				add_action(
-					$fullPath,
-					function(...$wpParams) use ($path, $fullPath, $requestPath, $callback, $route) {
-						$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route], $wpParams);
+				$hookCallback = function(...$wpParams) use ($path, $fullPath, $requestPath, $callback, $route) {
+					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route], $wpParams);
 
-						return $this->resolveAndCall(
-							$callback,
-							$callParams
-						);
-					},
-					$priority,
-					$acceptedArgs
-				);
+					return $this->resolveAndCall(
+						$callback,
+						$callParams
+					);
+				};
+
+				add_action($fullPath, $hookCallback, $priority, $acceptedArgs);
+
+				// Ghi nhớ closure để Route::remove_action() gỡ được callback này.
+				$this->funcs->_getRouteManager()?->rememberHookCallback($fullPath, $priority, $route->callback, $hookCallback);
 			}
 		}
 	}

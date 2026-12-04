@@ -85,19 +85,19 @@ class Filters extends BaseRoute {
 				 * - theContent($content, Request $request, TestService $testService)
 				 * - theContent(TestService $testService, $content, Request $request)
 				 */
-				add_filter(
-					$fullPath,
-					function(...$wpParams) use ($path, $fullPath, $requestPath, $callback, $route) {
-						$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route], $wpParams);
+				$hookCallback = function(...$wpParams) use ($path, $fullPath, $requestPath, $callback, $route) {
+					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route], $wpParams);
 
-						return $this->resolveAndCall(
-							$callback,
-							$callParams
-						);
-					},
-					$priority,
-					$acceptedArgs
-				);
+					return $this->resolveAndCall(
+						$callback,
+						$callParams
+					);
+				};
+
+				add_filter($fullPath, $hookCallback, $priority, $acceptedArgs);
+
+				// Ghi nhớ closure để Route::remove_filter() gỡ được callback này.
+				$this->funcs->_getRouteManager()?->rememberHookCallback($fullPath, $priority, $route->callback, $hookCallback);
 			}
 		}
 	}
