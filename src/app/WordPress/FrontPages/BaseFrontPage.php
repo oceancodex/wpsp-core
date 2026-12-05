@@ -57,8 +57,10 @@ abstract class BaseFrontPage extends BaseInstances {
 		$path     = $this->path ?? $path;
 		$fullPath = $this->fullPath ?? $fullPath;
 
-		$path = (!str_starts_with('/', $path) && !str_starts_with('\/', $path)) ? '/' . $path : $path;
-		$fullPath = (!str_starts_with('/', $fullPath) && !str_starts_with('\/', $fullPath)) ? '/' . $fullPath : $fullPath;
+		$path = (string)$path;
+		$path = ($path !== '' && !str_starts_with($path, '/') && !str_starts_with($path, '\/')) ? '/' . $path : $path; // str_starts_with(haystack, needle)
+		$fullPath = (string)$fullPath;
+		$fullPath = ($fullPath !== '' && !str_starts_with($fullPath, '/') && !str_starts_with($fullPath, '\/')) ? '/' . $fullPath : $fullPath; // str_starts_with(haystack, needle)
 
 		/**
 		 * Chuẩn hóa regex path

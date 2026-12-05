@@ -762,7 +762,9 @@ class Funcs extends BaseInstances {
 			$result = env($var, $default) ?? $default;
 		}
 		elseif (function_exists('getenv')) {
-			$result = getenv($var) ?? $default;
+			// getenv() trả false (không phải null) khi biến không tồn tại.
+			$result = getenv($var);
+			$result = $result === false ? $default : $result;
 		}
 		else {
 			$result = $default;
@@ -1073,10 +1075,13 @@ class Funcs extends BaseInstances {
 	public function _config($key = null, $default = null) {
 		try {
 			$config = $this->_app('config');
-			return $config->get($key);
+			if (!$config) {
+				return $default;
+			}
+			return $key === null ? $config->all() : $config->get($key, $default);
 		}
 		catch (\Throwable $e) {
-			return null;
+			return $default;
 		}
 	}
 
@@ -1091,7 +1096,12 @@ class Funcs extends BaseInstances {
 
 	public function _notice($message = '', $type = 'info', $echo = false, $wrap = false, $class = null, $dismiss = true) {
 		global $notice;
-		$notice = '<div class="notice ' . $class . ' notice-' . $type . ' is-dismissible"><p>' . $message . '</p></div>';
+		// $type và $class đi vào thuộc tính class="" → chỉ giữ ký tự hợp lệ cho class HTML.
+		// $message được phép chứa HTML (do code gọi tự tạo), nơi gọi phải escape dữ liệu người dùng.
+		$type    = preg_replace('/[^A-Za-z0-9_-]/', '', (string)$type) ?: 'info';
+		$class   = trim(preg_replace('/[^A-Za-z0-9_\s-]/', '', (string)$class));
+		$dismiss = $dismiss ? ' is-dismissible' : '';
+		$notice  = '<div class="notice ' . $class . ' notice-' . $type . $dismiss . '"><p>' . $message . '</p></div>';
 		if ($wrap) {
 			$notice = '<div class="wrap">' . $notice . '</div>';
 		}
@@ -1110,11 +1120,38 @@ class Funcs extends BaseInstances {
 		];
 	}
 
+	/**
+	 * Dispatch event: _event($event, $payload = [], $halt = false).
+	 *
+	 * - Có event dispatcher (Illuminate) → $dispatcher->dispatch(...), trả về kết quả của listeners.
+	 * - Không có dispatcher (bản LITE) → event dạng chuỗi được chuyển thành do_action($event, ...$payload).
+	 * - Tương thích kiểu gọi cũ: _event([$event, $payload]).
+	 */
 	public function _event(...$args) {
-		/** @var \Illuminate\Events\Dispatcher $dispatcher */
-		$dispatcher = $this->_app('events')->dispatcher();
-		$dispatcher->dispatch($args);
-		return $dispatcher;
+		if (count($args) === 1 && is_array($args[0]) && $args[0] !== [] && array_is_list($args[0])) {
+			$args = $args[0];
+		}
+
+		$event   = $args[0] ?? null;
+		$payload = $args[1] ?? [];
+		$halt    = (bool)($args[2] ?? false);
+
+		if ($event === null || $event === '') {
+			return null;
+		}
+
+		/** @var \Illuminate\Events\Dispatcher|null $dispatcher */
+		$dispatcher = $this->_app('events');
+
+		if (is_object($dispatcher) && method_exists($dispatcher, 'dispatch')) {
+			return $dispatcher->dispatch($event, $payload, $halt);
+		}
+
+		if (is_string($event) && function_exists('do_action')) {
+			do_action($event, ...array_values((array)$payload));
+		}
+
+		return null;
 	}
 
 	/*
@@ -1700,8 +1737,12 @@ class Funcs extends BaseInstances {
 
 	public function _dateDiffForHumans($dateString, $format = 'H:i:s - d/m/Y') {
 		try {
-			// Thử sử dụng Carbon trước
-			return Carbon::createFromFormat($format, $dateString, $this->_config('app.timezone'))
+			// Thử sử dụng Carbon trước (bản LITE có thể không có Carbon → dùng nhánh PHP thuần).
+			if (!class_exists(\Carbon\Carbon::class)) {
+				throw new \RuntimeException('Carbon is not available.');
+			}
+
+			return \Carbon\Carbon::createFromFormat($format, $dateString, $this->_config('app.timezone'))
 				->locale($this->_config('app.locale'))
 				->diffForHumans();
 		}

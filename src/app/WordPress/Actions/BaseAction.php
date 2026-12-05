@@ -1,6 +1,6 @@
 <?php
 
-namespace WPSPCORE\App\WordPress\MetaBoxes;
+namespace WPSPCORE\App\WordPress\Actions;
 
 use WPSPCORE\BaseInstances;
 
