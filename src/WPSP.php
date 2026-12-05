@@ -39,6 +39,12 @@ abstract class WPSP extends BaseInstances {
 	 */
 	public array $wordPressUserCache = [];
 
+	/**
+	 * Trạng thái session lúc bắt đầu request (xem startSession() / shouldPersistSession()).
+	 * ['had_cookie' => bool, 'existed' => bool, 'initial_id' => string, 'initial_hash' => string, 'token_seen' => bool]
+	 */
+	protected ?array $sessionState = null;
+
 	/*
 	 * Bootstrap
 	 */
@@ -246,8 +252,9 @@ abstract class WPSP extends BaseInstances {
 
 		// 2: Bật Output Buffering để đánh chặn TẤT CẢ các lệnh die/exit (bao gồm cả wp_send_json)
 		ob_start(function($buffer) {
-			// Hàm này tự động chạy NGAY TRƯỚC KHI PHP kết thúc request (kể cả khi gọi die/exit)
-			$this->saveSession();
+			// Hàm này tự động chạy NGAY TRƯỚC KHI PHP kết thúc request (kể cả khi gọi die/exit).
+			// Truyền output vào để biết trang có in CSRF token hay không (xem shouldPersistSession()).
+			$this->saveSession(is_string($buffer) ? $buffer : null);
 			return $buffer;
 		});
 
@@ -275,6 +282,7 @@ abstract class WPSP extends BaseInstances {
 		}
 
 		// Start session middleware.
+		/** @var WPSPStartSession $middleware */
 		$middleware = $this->application->make(WPSPStartSession::class);
 		$middleware->handle($this->request, fn($request) => $request, ['funcs' => $this->funcs]);
 
@@ -286,6 +294,15 @@ abstract class WPSP extends BaseInstances {
 			if ($session->isStarted()) {
 				// Gắn object Session Store vào Request hiện tại ngay lập tức
 				$this->request->setLaravelSession($session);
+
+				// Trạng thái ban đầu của session, dùng để quyết định có cần lưu session ở cuối request không.
+				$this->sessionState = [
+					'had_cookie'   => (bool)$middleware->hadSessionCookie,
+					'existed'      => (bool)$middleware->sessionExisted,
+					'initial_id'   => $session->getId(),
+					'initial_hash' => $this->sessionPayloadHash($session),
+					'token_seen'   => false,
+				];
 			}
 		}
 	}
@@ -299,7 +316,12 @@ abstract class WPSP extends BaseInstances {
 		$this->emitCookies($this->buildSessionCookies($session));
 	}
 
-	public function saveSession() {
+	/**
+	 * Lưu session và gửi cookie ở cuối request.
+	 *
+	 * @param string|null $output Output của request (từ output buffer) — dùng để phát hiện CSRF token đã được in ra.
+	 */
+	public function saveSession($output = null) {
 		$session = $this->resolveStartedSession();
 		if (!$session) {
 			return;
@@ -310,11 +332,95 @@ abstract class WPSP extends BaseInstances {
 			$session = $this->request->session();
 		}
 
-		// 2. Persist dữ liệu session xuống database
+		// 2. Lazy session: khách chưa có session và request không dùng tới session
+		//    → không ghi database, không gửi Set-Cookie (page cache / CDN cache được trang).
+		if (!$this->shouldPersistSession($session, $output)) {
+			$cookies = $this->buildQueuedCookies();
+
+			// Cookie session cũ trỏ tới session không còn tồn tại (hết hạn / bị xoá) → xoá cookie ở trình duyệt,
+			// để các request sau của khách này cũng không mang cookie (cache được).
+			if (!empty($this->sessionState['had_cookie']) && empty($this->sessionState['existed'])) {
+				$cookies = array_merge($cookies, $this->buildExpiredSessionCookies($session));
+			}
+
+			$this->emitCookies($cookies);
+
+			// Đánh dấu đã xử lý xong (giống Store::save()), tránh xử lý lại ở lần gọi output buffer kế tiếp.
+			(fn() => $this->started = false)->call($session);
+
+			return;
+		}
+
+		// 3. Persist dữ liệu session xuống database
 		$session->save();
 
-		// 3. Ghi Cookie mới nhất (bao gồm cả Session ID mới sau khi logout/login) ra client
+		// 4. Ghi Cookie mới nhất (bao gồm cả Session ID mới sau khi logout/login) ra client
 		$this->emitCookies($this->buildSessionCookies($session));
+	}
+
+	/**
+	 * Có cần lưu session + gửi cookie session cho request này không.
+	 *
+	 * Tắt bằng config('session.lazy') = false để quay lại hành vi cũ (luôn lưu, luôn gửi cookie).
+	 *
+	 * Lưu khi một trong các điều kiện sau đúng:
+	 * 1. Session đã tồn tại trên server từ trước (client gửi cookie hợp lệ, có dữ liệu)
+	 *    → giữ hành vi chuẩn của Laravel: cập nhật last_activity, aging flash data...
+	 * 2. Session ID đổi trong request (Auth::login / logout / regenerate).
+	 * 3. Dữ liệu session thay đổi (put, flash, withErrors, withInput, đăng nhập...).
+	 * 4. Output có chứa CSRF token (@csrf, csrf_token(), meta csrf-token...): form gửi lên ở
+	 *    request sau cần session chứa đúng token đó.
+	 */
+	protected function shouldPersistSession(\Illuminate\Session\Store $session, $output = null): bool {
+		if (!filter_var($this->funcs->_config('session.lazy', true), FILTER_VALIDATE_BOOLEAN)) {
+			return true;
+		}
+
+		$state = $this->sessionState;
+		if (!$state) {
+			return true;
+		}
+
+		if ($state['existed']) {
+			return true;
+		}
+
+		if ($session->getId() !== $state['initial_id']) {
+			return true;
+		}
+
+		if ($this->sessionPayloadHash($session) !== $state['initial_hash']) {
+			return true;
+		}
+
+		$token = $session->token();
+		if (!$state['token_seen'] && is_string($output) && $token && str_contains($output, $token)) {
+			$this->sessionState['token_seen'] = true;
+		}
+
+		return (bool)$this->sessionState['token_seen'];
+	}
+
+	/**
+	 * Hash dữ liệu "có ý nghĩa" của session: bỏ _token (luôn được tạo mới cho khách),
+	 * _previous và _flash rỗng (không phải dữ liệu do code ghi).
+	 */
+	protected function sessionPayloadHash(\Illuminate\Session\Store $session): string {
+		$data = $session->all();
+
+		unset($data['_token'], $data['_previous']);
+
+		if (isset($data['_flash']) && empty($data['_flash']['new']) && empty($data['_flash']['old'])) {
+			unset($data['_flash']);
+		}
+
+		try {
+			return md5(serialize($data));
+		}
+		catch (\Throwable $e) {
+			// Dữ liệu không serialize được (Closure...) → coi như đã thay đổi để chắc chắn được lưu.
+			return 'unserializable:' . spl_object_id($session) . ':' . microtime(true);
+		}
 	}
 
 	public function applyMiddlewares() {
@@ -358,17 +464,18 @@ abstract class WPSP extends BaseInstances {
 	 */
 	private function buildSessionCookies(\Illuminate\Session\Store $session): array {
 		$sessionConfig = $this->application['session']->getSessionConfig();
-		$configSession = $this->funcs->_config('session');
+
+		[
+			'lifetime'  => $lifetime,
+			'path'      => $path,
+			'domain'    => $domain,
+			'secure'    => $secure,
+			'same_site' => $sameSite,
+		] = $this->sessionCookieOptions();
 
 		$cookies = [];
 
 		if (($sessionConfig['driver'] ?? '') !== 'array') {
-			$lifetime = $sessionConfig['lifetime'];
-			$path     = $configSession['path'];
-			$domain   = $configSession['domain'];
-			$secure   = $configSession['secure'] ?? true;
-			$sameSite = $sessionConfig['same_site'] ?? 'Lax';
-
 			/** @var Encrypter $encrypter */
 			$encrypter = $this->application->make(Encrypter::class);
 
@@ -408,32 +515,87 @@ abstract class WPSP extends BaseInstances {
 		}
 
 		// 3. Tự động kiểm tra và quét qua CookieJar để lôi các cookie khác trong hàng đợi ra (ví dụ: Remember Me)
-		if ($this->application->bound('cookie')) {
-			/** @var \Illuminate\Cookie\CookieJar $cookieJar */
-			$cookieJar = $this->application['cookie'];
+		return array_merge($cookies, $this->buildQueuedCookies());
+	}
 
-			foreach ($cookieJar->getQueuedCookies() as $queuedCookie) {
-				// Đổi timestamp hết hạn sang số phút (hàm cookie() nhận tham số $minutes)
-				$minutes = $queuedCookie->getExpiresTime() ? ($queuedCookie->getExpiresTime() - time()) / 60 : 0;
+	/**
+	 * Các tuỳ chọn cookie session lấy từ config('session').
+	 *
+	 * @return array{lifetime: int, path: string, domain: ?string, secure: bool, same_site: ?string}
+	 */
+	private function sessionCookieOptions(): array {
+		$sessionConfig = $this->application['session']->getSessionConfig();
+		$configSession = (array)$this->funcs->_config('session', []);
 
-				$cookies[] = (string)cookie(
-					$queuedCookie->getName(),
-					$queuedCookie->getValue(),
-					$minutes,
-					$path,
-					$domain,
-					$secure,
-					$queuedCookie->isHttpOnly(),
-					$queuedCookie->isRaw(),
-					$sameSite
-				);
-			}
+		return [
+			'lifetime'  => (int)($sessionConfig['lifetime'] ?? 120),
+			'path'      => $configSession['path'] ?? '/',
+			'domain'    => $configSession['domain'] ?? null,
+			'secure'    => (bool)($configSession['secure'] ?? true),
+			'same_site' => $sessionConfig['same_site'] ?? 'Lax',
+		];
+	}
 
-			// Dọn dẹp sạch hàng đợi sau khi đã lấy, tránh đẩy trùng lặp ở các hook kề sau.
-			$cookieJar->flushQueuedCookies();
+	/**
+	 * Vét các cookie trong hàng đợi của CookieJar (ví dụ: Remember Me) thành header Set-Cookie.
+	 * Luôn gửi kể cả khi không lưu session: cookie hàng đợi là do code chủ động tạo.
+	 */
+	private function buildQueuedCookies(): array {
+		if (!$this->application->bound('cookie')) {
+			return [];
 		}
 
+		[
+			'path'      => $path,
+			'domain'    => $domain,
+			'secure'    => $secure,
+			'same_site' => $sameSite,
+		] = $this->sessionCookieOptions();
+
+		/** @var \Illuminate\Cookie\CookieJar $cookieJar */
+		$cookieJar = $this->application['cookie'];
+		$cookies   = [];
+
+		foreach ($cookieJar->getQueuedCookies() as $queuedCookie) {
+			// Đổi timestamp hết hạn sang số phút (hàm cookie() nhận tham số $minutes)
+			$minutes = $queuedCookie->getExpiresTime() ? ($queuedCookie->getExpiresTime() - time()) / 60 : 0;
+
+			$cookies[] = (string)cookie(
+				$queuedCookie->getName(),
+				$queuedCookie->getValue(),
+				$minutes,
+				$queuedCookie->getPath() ?: $path,
+				$queuedCookie->getDomain() ?: $domain,
+				$queuedCookie->isSecure() || $secure,
+				$queuedCookie->isHttpOnly(),
+				$queuedCookie->isRaw(),
+				$queuedCookie->getSameSite() ?: $sameSite
+			);
+		}
+
+		// Dọn dẹp sạch hàng đợi sau khi đã lấy, tránh đẩy trùng lặp ở các hook kề sau.
+		$cookieJar->flushQueuedCookies();
+
 		return $cookies;
+	}
+
+	/**
+	 * Cookie xoá session cookie + XSRF cookie ở trình duyệt (hết hạn trong quá khứ).
+	 */
+	private function buildExpiredSessionCookies(\Illuminate\Session\Store $session): array {
+		[
+			'path'      => $path,
+			'domain'    => $domain,
+			'secure'    => $secure,
+			'same_site' => $sameSite,
+		] = $this->sessionCookieOptions();
+
+		$sessionName = $session->getName();
+
+		return [
+			(string)cookie($sessionName, '', -2628000, $path, $domain, $secure, true, false, $sameSite),
+			(string)cookie($sessionName . '-XSRF-TOKEN', '', -2628000, $path, $domain, $secure, false, false, $sameSite),
+		];
 	}
 
 	/**

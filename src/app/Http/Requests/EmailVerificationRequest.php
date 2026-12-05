@@ -12,8 +12,9 @@ class EmailVerificationRequest extends Request {
 	 * @return bool
 	 */
 	public function authorize() {
-		dd($this->route('hash'));
-		return true;
+		// Dùng kiểm tra của Laravel: {id} phải là user đang đăng nhập và {hash} khớp sha1(email).
+		// Không được trả true vô điều kiện: sẽ cho phép xác thực email của người khác.
+		return parent::authorize();
 	}
 
 }

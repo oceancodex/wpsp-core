@@ -12,10 +12,29 @@ use Illuminate\Session\SessionManager;
 class WPSPStartSession {
 
 	/**
+	 * Client có gửi cookie session lên không (kể cả cookie không còn hợp lệ).
+	 */
+	public bool $hadSessionCookie = false;
+
+	/**
+	 * Session đã tồn tại trên server và có dữ liệu (đọc được từ handler) hay không.
+	 */
+	public bool $sessionExisted = false;
+
+	/**
 	 * Start session and attach to request, then set request to auth factory.
 	 * This middleware is safe to run for REST/API requests.
+	 *
+	 * Lazy session (config('session.lazy'), mặc định true):
+	 * - Khách KHÔNG có cookie session → không đọc handler (không query database), chỉ tạo
+	 *   session mới trong bộ nhớ với CSRF token mới. Session chỉ được lưu + gửi cookie nếu
+	 *   request thực sự dùng tới (xem WPSP::shouldPersistSession()).
+	 * - Có cookie session → đọc session như bình thường.
 	 */
 	public function handle(Request $request, Closure $next, $args = []) {
+		$this->hadSessionCookie = false;
+		$this->sessionExisted   = false;
+
 		// Bỏ qua hoàn toàn với CRON / CLI / WP loopback
 		if ($args['funcs']->_isWPInternalRequest($request)) {
 			return $next($request);
@@ -61,17 +80,51 @@ class WPSPStartSession {
 				}
 			}
 
+			$this->hadSessionCookie = !empty($rawCookie);
+			$lazy                   = filter_var($args['funcs']->_config('session.lazy', true), FILTER_VALIDATE_BOOLEAN);
+
 			if ($clientSessionId) {
 				$session->setId($clientSessionId);
 
 				if (!$session->isStarted()) {
-					$session->start();
+					/**
+					 * Giống Store::start(), nhưng ghi nhận session có dữ liệu trên server hay không:
+					 * session hết hạn / bị xoá → handler trả rỗng → không có "_token".
+					 */
+					$this->sessionExisted = (bool)(function() {
+						$this->loadSession();
+
+						$existed = $this->has('_token');
+
+						if (!$existed) {
+							$this->regenerateToken();
+						}
+
+						$this->started = true;
+
+						return $existed;
+					})->call($session);
+				}
+				else {
+					$this->sessionExisted = true;
 				}
 			}
 			else {
 				// Không có cookie hợp lệ -> khởi tạo session mới hoàn toàn
 				if (!$session->isStarted()) {
-					$session->start();
+					if ($lazy) {
+						/**
+						 * Session ID mới (ngẫu nhiên) chắc chắn chưa có dữ liệu → bỏ qua loadSession()
+						 * để không query handler (database / redis / file) cho mỗi lượt xem của khách.
+						 */
+						(function() {
+							$this->regenerateToken();
+							$this->started = true;
+						})->call($session);
+					}
+					else {
+						$session->start();
+					}
 				}
 			}
 

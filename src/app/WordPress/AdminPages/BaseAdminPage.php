@@ -87,8 +87,10 @@ abstract class BaseAdminPage extends BaseInstances {
 	}
 
 	private function overridePriority($priority = null) {
-		if ($priority && !$this->priority) {
-			$this->priority = $priority;
+		// $this->priority luôn có giá trị mặc định (10) nên không thể dùng "!$this->priority" để quyết định.
+		// Priority khai báo ở route (args['priority']) là cấu hình tường minh → luôn được áp dụng.
+		if ($priority !== null && $priority !== '') {
+			$this->priority = (int)$priority;
 		}
 	}
 
@@ -119,8 +121,9 @@ abstract class BaseAdminPage extends BaseInstances {
 		}
 
 		// Set force init priority.
-		if (!$this->forceInitPriority && isset($this->extraParams['route']->args['force_init_priority'])) {
-			$this->forceInitPriority = $this->extraParams['route']->args['force_init_priority'];
+		// $forceInitPriority có mặc định 10 → args của route (tường minh) luôn được ưu tiên.
+		if (isset($this->extraParams['route']->args['force_init_priority'])) {
+			$this->forceInitPriority = (int)$this->extraParams['route']->args['force_init_priority'];
 		}
 
 		// Set force init is submenu page.
@@ -624,6 +627,44 @@ abstract class BaseAdminPage extends BaseInstances {
 	/*
 	 *
 	 */
+
+	/**
+	 * Kiểm tra quyền + nonce cho các action thay đổi dữ liệu (POST / GET doaction=...).
+	 *
+	 * Các action của AdminPages chạy ở hook "init", TRƯỚC khi WordPress kiểm tra capability
+	 * của trang admin (admin.php chỉ kiểm tra khi render trang). Vì vậy action thay đổi dữ liệu
+	 * phải tự kiểm tra capability và nonce, không được dựa vào $capability của trang.
+	 *
+	 * Ví dụ:
+	 *     // View:    @php wp_nonce_field('wpsp_create_role'); @endphp
+	 *     // Handler: $this->verifyAdminAction('wpsp_create_role');
+	 *
+	 * @param string      $nonceAction Action của nonce (wp_nonce_field / wp_nonce_url).
+	 * @param string|null $capability  Capability cần có. null = dùng $this->capability, cuối cùng là 'manage_options'.
+	 * @param string      $nonceName   Tên field chứa nonce trong request.
+	 */
+	protected function verifyAdminAction(string $nonceAction, ?string $capability = null, string $nonceName = '_wpnonce'): void {
+		$capability = $capability ?: ($this->capability ?: 'manage_options');
+
+		if (!current_user_can($capability)) {
+			wp_die(
+				'<h1>ERROR: 403 - Access denied</h1><p>You are not allowed to perform this action.</p>',
+				'ERROR: 403 - Access denied',
+				['response' => 403, 'back_link' => true]
+			);
+		}
+
+		$nonce = $_REQUEST[$nonceName] ?? '';
+		$nonce = is_string($nonce) ? sanitize_text_field(wp_unslash($nonce)) : '';
+
+		if (!$nonce || !wp_verify_nonce($nonce, $nonceAction)) {
+			wp_die(
+				'<h1>ERROR: 403 - Invalid request</h1><p>The link you followed has expired or is invalid. Please try again.</p>',
+				'ERROR: 403 - Invalid request',
+				['response' => 403, 'back_link' => true]
+			);
+		}
+	}
 
 	public function assets() {
 //		if ($this->calledAssets) return;
