@@ -101,8 +101,13 @@ class Handler extends BaseInstances {
 			exit;
 		}
 
+		// Production: không lộ message nội bộ, đường dẫn file và stack trace ra trình duyệt.
+		$body = $this->isDebugMode()
+			? '<h1>ERROR: 500</h1><p>' . esc_html($e->getMessage()) . ' in <strong>' . esc_html($e->getFile() . ':' . $e->getLine()) . '</strong></p><pre>' . esc_html($e->getTraceAsString()) . '</pre>'
+			: '<h1>ERROR: 500</h1><p>Internal Server Error.</p>';
+
 		wp_die(
-			'<h1>ERROR: 500</h1><p>'.$e->getMessage().' in <strong>'.$e->getFile().':'.$e->getLine().'</strong></p><pre>'.$e->getTraceAsString().'</pre>',
+			$body,
 			'ERROR: 500',
 			[
 				'response'  => 500,
@@ -111,10 +116,20 @@ class Handler extends BaseInstances {
 		);
 	}
 
-	public function prepareJsonResponse(\Throwable $e) {
-		$data = ['message' => $e->getMessage()];
+	/**
+	 * Debug theo config('app.debug') của plugin, hoặc WP_DEBUG.
+	 */
+	protected function isDebugMode(): bool {
+		$debug = $this->funcs->_config('app.debug');
 
-		if ($this->funcs->env('APP_DEBUG', true) == 'true') {
+		return filter_var($debug, FILTER_VALIDATE_BOOLEAN) || (defined('WP_DEBUG') && WP_DEBUG && defined('WP_DEBUG_DISPLAY') && WP_DEBUG_DISPLAY);
+	}
+
+	public function prepareJsonResponse(\Throwable $e) {
+		$debug = $this->isDebugMode();
+		$data  = ['message' => $debug ? $e->getMessage() : 'Internal Server Error.'];
+
+		if ($debug) {
 			$data['exception'] = get_class($e);
 			$data['file']      = $e->getFile();
 			$data['line']      = $e->getLine();

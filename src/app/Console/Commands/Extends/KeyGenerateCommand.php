@@ -40,6 +40,34 @@ class KeyGenerateCommand extends Command {
 	}
 
 	/**
+	 * Giống handle() của Laravel nhưng trả exit code FAILURE khi không ghi được key,
+	 * để installer (bin/install) phát hiện và dừng lại.
+	 */
+	public function handle() {
+		if ($this->isProhibited()) {
+			return self::FAILURE;
+		}
+
+		$key = $this->generateRandomKey();
+
+		if ($this->option('show')) {
+			$this->line('<comment>' . $key . '</comment>');
+
+			return self::SUCCESS;
+		}
+
+		if (!$this->setKeyInEnvironmentFile($key)) {
+			return self::FAILURE;
+		}
+
+		$this->laravel['config']['app.key'] = $key;
+
+		$this->components->info('Application key set successfully.');
+
+		return self::SUCCESS;
+	}
+
+	/**
 	 * Write a new environment file with the given key.
 	 *
 	 * @param string $key
@@ -47,14 +75,19 @@ class KeyGenerateCommand extends Command {
 	 * @return bool
 	 */
 	protected function writeNewEnvironmentFileWith($key) {
-		$replaced = preg_replace(
+		$envKey = $this->envKeyName();
+		$input  = file_get_contents($this->laravel->environmentFilePath());
+
+		// Dùng callback để giá trị key không bị hiểu là back-reference ($1, \1...) của preg_replace.
+		$replaced = preg_replace_callback(
 			$this->keyReplacementPattern(),
-			$this->funcs->_getRootNamespace() . '_APP_KEY=' . $key,
-			$input = file_get_contents($this->laravel->environmentFilePath())
+			fn() => $envKey . '=' . $key,
+			$input,
+			1
 		);
 
 		if ($replaced === $input || $replaced === null) {
-			$this->error('Unable to set application key. No APP_KEY variable was found in the .env file.');
+			$this->error('Unable to set application key. No ' . $envKey . ' variable was found in the .env file.');
 
 			return false;
 		}
@@ -67,12 +100,20 @@ class KeyGenerateCommand extends Command {
 	/**
 	 * Get a regex pattern that will match env APP_KEY with any random key.
 	 *
+	 * Khớp cả dòng "{PREFIX_ENV}APP_KEY=..." (prefix env của plugin, ví dụ: MNP_APP_KEY),
+	 * không phụ thuộc root namespace và giá trị key hiện tại (có thể rỗng / có nháy).
+	 *
 	 * @return string
 	 */
 	protected function keyReplacementPattern() {
-		$escaped = preg_quote('=' . $this->laravel['config']['app.key'], '/');
+		return '/^' . preg_quote($this->envKeyName(), '/') . '=.*$/m';
+	}
 
-		return '/^'.$this->funcs->_getRootNamespace().'_APP_KEY'.$escaped.'/m';
+	/**
+	 * Tên biến APP_KEY trong .env theo prefix env của plugin (ví dụ: WPSP_APP_KEY, MNP_APP_KEY).
+	 */
+	protected function envKeyName(): string {
+		return $this->funcs->_getPrefixEnv() . 'APP_KEY';
 	}
 
 }
