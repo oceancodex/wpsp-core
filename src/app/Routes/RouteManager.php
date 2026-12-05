@@ -28,6 +28,13 @@ class RouteManager extends BaseInstances {
 	private $groupStack = [];
 
 	/**
+	 * Closure đã được add vào hook bởi các route action / filter của plugin này.
+	 * [hook][priority][callbackKey] => Closure[]
+	 * Dùng cho Route::remove_action() / remove_filter() (xem HookRunnerTrait::remove_hook()).
+	 */
+	private $hookCallbacks = [];
+
+	/**
 	 * Push một group attribute mới vào stack.
 	 *
 	 * Ví dụ:
@@ -326,6 +333,57 @@ class RouteManager extends BaseInstances {
 	public function matchedRoutes() {
 //		return $this->matchedRoutes;
 		return array_values($this->matchedRoutes);
+	}
+
+	/*
+	 * Hook callbacks (phục vụ remove_action / remove_filter)
+	 */
+
+	/**
+	 * Ghi nhớ closure đã add vào hook cho callback khai báo ở route.
+	 *
+	 * @param string          $hook
+	 * @param int             $priority
+	 * @param mixed           $routeCallback Callback khai báo ở route: [Class::class, 'method'] / Closure / string.
+	 * @param callable        $resolved      Callable thực sự đã add_action() / add_filter().
+	 */
+	public function rememberHookCallback($hook, $priority, $routeCallback, $resolved) {
+		$this->hookCallbacks[$hook][(int)$priority][$this->hookCallbackKey($routeCallback)][] = $resolved;
+	}
+
+	/**
+	 * Lấy (và xoá khỏi registry) các closure đã add cho callback khai báo ở route.
+	 *
+	 * @return callable[]
+	 */
+	public function pullHookCallbacks($hook, $priority, $routeCallback) {
+		$priority = (int)$priority;
+		$key      = $this->hookCallbackKey($routeCallback);
+		$found    = $this->hookCallbacks[$hook][$priority][$key] ?? [];
+
+		unset($this->hookCallbacks[$hook][$priority][$key]);
+
+		return $found;
+	}
+
+	/**
+	 * Khoá so khớp callback: "Class::method", tên function, hoặc id của Closure / object.
+	 */
+	protected function hookCallbackKey($callback) {
+		if (is_array($callback) && isset($callback[0])) {
+			$class = is_object($callback[0]) ? get_class($callback[0]) : ltrim((string)$callback[0], '\\');
+			return $class . '::' . ($callback[1] ?? '');
+		}
+
+		if (is_string($callback)) {
+			return ltrim($callback, '\\');
+		}
+
+		if (is_object($callback)) {
+			return 'object#' . spl_object_id($callback);
+		}
+
+		return md5(serialize($callback));
 	}
 
 }

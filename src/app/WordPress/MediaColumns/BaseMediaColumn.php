@@ -154,7 +154,7 @@ abstract class BaseMediaColumn extends BaseInstances {
 			}
 
 			if (method_exists($this, 'sort')) {
-				add_action('pre_get_terms', [$this, 'sort'], 9999999999);
+				add_action('pre_get_posts', [$this, 'sort'], 9999999999); // Media là attachment (post) → pre_get_posts, không phải pre_get_terms.
 			}
 
 			$this->afterInit();
