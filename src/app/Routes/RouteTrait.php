@@ -2388,7 +2388,7 @@ trait RouteTrait {
 	 *
 	 * @return array{0: bool, 1: ?string}
 	 */
-	protected function authorizeCapability(string $ability, array $arguments): array {
+	protected function authorizeCapability(string $ability, array $arguments = []): array {
 		if (!function_exists('user_can') || !function_exists('wp_get_current_user')) {
 			return [false, null];
 		}
