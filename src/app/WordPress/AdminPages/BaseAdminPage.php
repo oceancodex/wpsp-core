@@ -184,6 +184,25 @@ abstract class BaseAdminPage extends BaseInstances {
 		}
 	}
 
+	/**
+	 * fullPath dùng cho callback của admin page được force init.
+	 * - Slug đăng ký vẫn là forceInitSlug (slug hợp lệ của WordPress).
+	 * - fullPath dùng regex gốc của route (vd: subtasks&show=(?P<subtask>\d+)...) để getCallParams()
+	 *   lấy được named group, nhờ đó binding model hoạt động.
+	 * - Nếu URL hiện tại không khớp regex route (vd: ?page=payment_requests không có &tab=list)
+	 *   thì dùng forceInitSlug như cũ.
+	 */
+	private function forceInitCallbackFullPath() {
+		$routeFullPath = $this->extraParams['full_path'] ?? null;
+		$forceRegex    = $this->extraParams['route']->args['force_regex'] ?? false;
+
+		if ($routeFullPath && @preg_match('#' . $this->funcs->_regexPath($routeFullPath, $forceRegex) . '#iu', $this->request->getRequestUri())) {
+			return $routeFullPath;
+		}
+
+		return $this->forceInitSlug;
+	}
+
 	/*
 	 *
 	 */
@@ -324,12 +343,12 @@ abstract class BaseAdminPage extends BaseInstances {
 		$callback = null;
 
 		if ($this->forceInitCallback && method_exists($this, $this->forceInitCallback)) {
-			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitSlug);
+			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitCallbackFullPath());
 		}
 
 		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
 		if ($this->forceInit && $this->forceInitCallback === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitSlug);
+			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitCallbackFullPath());
 		}
 
 		$menuPage = add_menu_page(
@@ -349,12 +368,12 @@ abstract class BaseAdminPage extends BaseInstances {
 		$callback = null;
 
 		if ($this->forceInitCallback && method_exists($this, $this->forceInitCallback)) {
-			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitSlug);
+			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitCallbackFullPath());
 		}
 
 		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
 		if ($this->forceInit && $this->forceInitCallback === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitSlug);
+			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitCallbackFullPath());
 		}
 
 		$subMenuPage = add_submenu_page(
