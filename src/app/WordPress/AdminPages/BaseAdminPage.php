@@ -185,6 +185,30 @@ abstract class BaseAdminPage extends BaseInstances {
 	}
 
 	/**
+	 * Method render admin page được force init, theo thứ tự ưu tiên:
+	 * 1. "force_init_callback" khai báo ở route hoặc class.
+	 * 2. Route GET và URL hiện tại khớp route → method của chính route, vd: Route::get('page&tab=list', [X::class, 'create']).
+	 * 3. "index". Route POST, PUT... chỉ xử lý dữ liệu nên trang vẫn do "index" render.
+	 */
+	private function forceInitCallbackMethod(): string {
+		if ($this->forceInitCallback) {
+			return $this->forceInitCallback;
+		}
+
+		$route = $this->extraParams['route'] ?? null;
+
+		if (
+			is_string($this->callback_function) && $this->callback_function !== ''
+			&& strtolower((string)($route->method ?? '')) === 'get'
+			&& $this->funcs->_matchRoutePath($route->fullPath, $this->request->getRequestUri())
+		) {
+			return $this->callback_function;
+		}
+
+		return 'index';
+	}
+
+	/**
 	 * fullPath dùng cho callback của admin page được force init.
 	 * - Slug đăng ký vẫn là forceInitSlug (slug hợp lệ của WordPress).
 	 * - fullPath dùng regex gốc của route (vd: subtasks&show=(?P<subtask>\d+)...) để getCallParams()
@@ -340,16 +364,10 @@ abstract class BaseAdminPage extends BaseInstances {
 	 */
 
 	private function addMenuPageForce() {
-		$callback = null;
-
-		if ($this->forceInitCallback && method_exists($this, $this->forceInitCallback)) {
-			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitCallbackFullPath());
-		}
-
-		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
-		if ($this->forceInit && $this->forceInitCallback === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitCallbackFullPath());
-		}
+		$method   = $this->forceInitCallbackMethod();
+		$callback = method_exists($this, $method)
+			? $this->prepareCallbackFunction($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
+			: null;
 
 		$menuPage = add_menu_page(
 			$this->forceInitPageTitle ?: $this->forceInitMenuTitle ?: $this->forceInitSlug,
@@ -365,16 +383,10 @@ abstract class BaseAdminPage extends BaseInstances {
 	}
 
 	private function addSubMenuPageForce() {
-		$callback = null;
-
-		if ($this->forceInitCallback && method_exists($this, $this->forceInitCallback)) {
-			$callback = $this->prepareCallbackFunction($this->forceInitCallback, $this->forceInitSlug, $this->forceInitCallbackFullPath());
-		}
-
-		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
-		if ($this->forceInit && $this->forceInitCallback === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->forceInitSlug, $this->forceInitCallbackFullPath());
-		}
+		$method   = $this->forceInitCallbackMethod();
+		$callback = method_exists($this, $method)
+			? $this->prepareCallbackFunction($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
+			: null;
 
 		$subMenuPage = add_submenu_page(
 			$this->forceInitParentSlug,
