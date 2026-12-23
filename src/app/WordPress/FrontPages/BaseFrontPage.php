@@ -81,25 +81,50 @@ abstract class BaseFrontPage extends BaseInstances {
 
 			// Access URL that match rewrite rule.
 			if (!is_admin()) {
-				// Cần phải hook vào 'wp' để có thể truy cập được global $post.
-				add_action('wp', function() use ($path, $fullPath, $regexPath, $fullPathEx, $requestPath) {
-					try {
-						$matched = @preg_match('/' . $regexPath . '/iu', $requestPath, $matches);
-						if (!$matched) {
-							$matched = @preg_match('/' . $fullPathEx . '/iu', $requestPath, $matches);
-						}
-					}
-					catch (\Throwable $e) {
-						$matched = false;
+				/**
+				 * URL này không phải bài viết / trang của WordPress nên WP::main() sẽ trả 404
+				 * trước khi tới action 'wp'. Báo cho WordPress biết URL đã có route xử lý.
+				 */
+				add_filter('pre_handle_404', function($preempt, $wpQuery) use ($regexPath, $fullPathEx, $requestPath) {
+					// URL trùng nội dung thật của WordPress → để WordPress xử lý như cũ.
+					if (!$this->matchRequestPath($requestPath, $regexPath, $fullPathEx) || (!$wpQuery->is_404() && !empty($wpQuery->posts))) {
+						return $preempt;
 					}
 
-					if (!$matched) return;
+					global $wp;
+					unset($wp->query_vars['error']); // send_headers() gửi 404 dựa vào biến này.
+					$wpQuery->is_404 = false;
+
+					return true;
+				}, 10, 2);
+
+				// Cần phải hook vào 'wp' để có thể truy cập được global $post.
+				add_action('wp', function() use ($path, $fullPath, $regexPath, $fullPathEx, $requestPath) {
+					if (!$this->matchRequestPath($requestPath, $regexPath, $fullPathEx)) return;
 
 					$callback = $this->prepareCallbackFunction($this->callback_function, $path, $fullPath);
 					$this->resolveAndCall($callback);
 				}, $this->extraParams['priority'] ?? 10, $this->extraParams['accepted_args'] ?? 1);
 			}
 		}
+	}
+
+	/**
+	 * Route có khớp URL hiện tại không. Thử cả URI đầy đủ (route có khai báo query string)
+	 * và riêng phần đường dẫn (bỏ query string như ?utm_source=..., bỏ dấu "/" cuối).
+	 */
+	private function matchRequestPath(string $requestPath, string $regexPath, string $fullPathEx): bool {
+		$pathOnly = rtrim(explode('?', $requestPath, 2)[0], '/') ?: '/';
+
+		foreach (array_unique([$requestPath, $pathOnly]) as $subject) {
+			foreach ([$regexPath, $fullPathEx] as $regex) {
+				if (@preg_match('/' . $regex . '/iu', $subject)) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 }
