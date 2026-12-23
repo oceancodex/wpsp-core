@@ -514,7 +514,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		 * Khi truy cập submenu, highlight nó.
 		 */
 		else {
-			if (@preg_match('/' . $this->funcs->_regexPath($this->menu_slug) . '$/iu', $currentRequest)) {
+			if ($this->funcs->_matchRoutePath($this->menu_slug, $currentRequest, true, false, true)) {
 				add_filter('submenu_file', function($submenu_file) {
 					return $this->menu_slug;
 				});
@@ -574,7 +574,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		 * Chạy các code bên trong.
 		 */
 		else {
-			if (@preg_match('/'.$this->funcs->_regexPath($this->menu_slug).'$/iu', $currentRequest)) {
+			if ($this->funcs->_matchRoutePath($this->menu_slug, $currentRequest, true, false, true)) {
 				$this->assets();
 
 				if ($this->screenId) {

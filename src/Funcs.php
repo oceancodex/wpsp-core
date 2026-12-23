@@ -1504,6 +1504,43 @@ class Funcs extends BaseInstances {
 		return $pattern;
 	}
 
+	/**
+	 * URL hiện tại có đúng là của route này không — so khớp có ranh giới, không khớp chuỗi con.
+	 *
+	 * - Admin, route là slug: phải đúng bằng giá trị của "page" (kèm các tham số khai báo trong route),
+	 *   "wpsp" không khớp "page=wpsp-lite" hay "edit.php?s=wpsp".
+	 * - Admin, route dạng "edit.php?...": phải đúng tên file trong wp-admin.
+	 * - Front: khớp từ đầu đường dẫn (sau thư mục của home_url()).
+	 *
+	 * $exactEnd: URL không được có thêm tham số nào sau phần khớp.
+	 */
+	public function _matchRoutePath($fullPath, $requestUri, bool $admin = true, bool $forceRegex = false, bool $exactEnd = false): bool {
+		$fullPath = (string)$fullPath;
+		$home     = !$admin && function_exists('home_url') ? rtrim((string)parse_url(home_url(), PHP_URL_PATH), '/') : '';
+
+		foreach (array_unique([$this->_regexPath($fullPath, $forceRegex), $fullPath]) as $pattern) {
+			$pattern = preg_replace('#^\^?(?:\\\\?/)*#', '', (string)$pattern);
+
+			if ($admin) {
+				if ($pattern === '') continue;
+
+				$isFile = preg_match('#^(?:\w|\\\\?-)+\\\\?\.php#', $pattern);
+				$left   = $isFile ? '^[^?]*/' : '[?&]page=';
+				$right  = $exactEnd ? '$' : ($isFile ? '(?=$|[?&\#])' : '(?=$|[&\#])');
+			}
+			else {
+				$left  = '^' . preg_quote($home, '#') . '/+(?:index\.php/)?';
+				$right = '(?=/?(?:$|[?&\#]))';
+			}
+
+			if (@preg_match('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', (string)$requestUri)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	public function _formatBytes(int $bytes, int $precision = 2): string {
 		$units = ['B', 'KB', 'MB', 'GB', 'TB'];
 		$bytes = max($bytes, 0);

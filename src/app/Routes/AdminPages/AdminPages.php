@@ -80,10 +80,8 @@ class AdminPages extends BaseRoute {
 			)
 			&&
 			(
-				($request->get('page') == $fullPath && @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath))
-				|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-				|| @preg_match('/' . $fullPath . '/iu', $requestPath)
-				|| @preg_match($fullPathRegex, $requestPath)
+				($request->get('page') == $fullPath && $this->funcs->_matchRoutePath($fullPath, $requestPath))
+				|| $this->funcs->_matchRoutePath($fullPath, $requestPath)
 			)
 		) {
 			if ($this->isPassedMiddleware($middlewares, $request, ['route' => $route])) {
@@ -174,8 +172,7 @@ class AdminPages extends BaseRoute {
 					|| $callback[1] == 'index'
 					|| (isset($route->args['force_init']) && $route->args['force_init'])
 					|| $request->get('page') == $fullPath
-					|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-					|| @preg_match('/' . $fullPath . '/iu', $requestPath)
+					|| $this->funcs->_matchRoutePath($fullPath, $requestPath)
 				)
 			) {
 				if ($this->isPassedMiddleware($middlewares, $request, ['route' => $route])) {
@@ -208,8 +205,7 @@ class AdminPages extends BaseRoute {
 					if ((isset($callback[1]) && is_string($callback[1]) && $callback[1] !== 'index') && (!isset($route->args['force_init']))) {
 						if (
 							$request->get('page') == $fullPath
-							|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-							|| @preg_match('/' . $fullPath . '/iu', $requestPath)
+							|| $this->funcs->_matchRoutePath($fullPath, $requestPath)
 						) {
 							/**
 							 * Set route resolver.
@@ -262,8 +258,7 @@ class AdminPages extends BaseRoute {
 						 */
 						if (
 							$request->get('page') == $fullPath
-							|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-							|| @preg_match('/' . $fullPath . '/iu', $requestPath)
+							|| $this->funcs->_matchRoutePath($fullPath, $requestPath)
 						) {
 							$this->authorizeRouteActionEarly($callback[0], $route);
 						}
@@ -274,8 +269,7 @@ class AdminPages extends BaseRoute {
 				}
 				elseif (
 					$request->get('page') == $fullPath
-					|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-					|| @preg_match('/' . $fullPath . '/iu', $requestPath)
+					|| $this->funcs->_matchRoutePath($fullPath, $requestPath)
 				) {
 					/**
 					 * Chỉ khi đang truy cập đúng trang này: middleware chặn bằng

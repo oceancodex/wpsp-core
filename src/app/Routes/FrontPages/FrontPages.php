@@ -41,10 +41,7 @@ class FrontPages extends BaseRoute {
 			$requestMethod  = $this->request->method();
 			$isCurrentRoute = ($requestMethod == strtoupper($method) || ($requestMethod == 'HEAD' && $method == 'get')) // HEAD dùng chung route GET.
 				&& (
-					@preg_match('/' . $this->funcs->_regexPath($fullPath) . '/iu', $requestPath)
-					|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-					|| @preg_match('/' . $fullPath . '/iu', $requestPath)
-					|| @preg_match($fullPathRegex, $requestPath)
+					$this->funcs->_matchRoutePath($fullPath, $requestPath, false)
 				);
 
 			if (!$isCurrentRoute) {

@@ -236,10 +236,15 @@ class RouteManager extends BaseInstances {
 				if (
 					$requestMethod == strtoupper($method)
 					&& (
-						@preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
-						|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '/iu', $requestPath)
-						|| @preg_match('/' . $fullPath . '/iu', $requestPath)
-						|| @preg_match($fullPathRegex, $requestPath)
+						(
+						in_array($type, ['AdminPages', 'FrontPages', 'RewriteFrontPages'])
+							? $this->funcs->_matchRoutePath($fullPath, $requestPath, $type === 'AdminPages')
+							// Apis / Ajaxs có URL riêng (wp-json, admin-ajax) → giữ cách khớp cũ.
+							: (@preg_match('/' . $this->funcs->_regexPath($fullPath) . '$/iu', $requestPath)
+								|| @preg_match('/' . $this->funcs->_regexPath($fullPath) . '/iu', $requestPath)
+								|| @preg_match('/' . $fullPath . '/iu', $requestPath)
+								|| @preg_match($fullPathRegex, $requestPath))
+					)
 					)
 				) {
 					// Add route vào route matches để phục vụ cho Laravel Debugbar.
