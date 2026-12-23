@@ -276,7 +276,7 @@ class RouteData {
 		$uniqueItems = [];
 		$seen        = [];
 		foreach ($items as $it) {
-			$key = serialize($it);
+			$key = static::middlewareHash($it);
 			if (!isset($seen[$key])) {
 				$seen[$key]    = true;
 				$uniqueItems[] = $it;
@@ -295,6 +295,22 @@ class RouteData {
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Khoá so trùng cho 1 middleware / block middleware.\
+	 * Không serialize() trực tiếp vì Closure không serialize được: Closure / object so theo instance.
+	 */
+	public static function middlewareHash($middleware): string {
+		if (is_object($middleware)) {
+			return 'object#' . spl_object_id($middleware);
+		}
+
+		if (is_array($middleware)) {
+			return serialize(array_map([static::class, 'middlewareHash'], $middleware));
+		}
+
+		return serialize($middleware);
 	}
 
 	/**

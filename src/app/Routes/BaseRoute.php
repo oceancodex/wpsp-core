@@ -316,33 +316,12 @@ abstract class BaseRoute extends BaseInstances {
 			// Merge thẳng
 			$merged = array_merge($groupMiddlewares, $pendingMiddlewares);
 
-			// Unique an toàn cho phần tử có thể là array hoặc string
+			// Loại trùng, giữ thứ tự xuất hiện (an toàn với Closure, xem RouteData::middlewareHash()).
 			$unique = [];
 			$seen   = [];
 
 			foreach ($merged as $mw) {
-				// String -> dùng chính string làm key
-				if (is_string($mw)) {
-					$hash = 'str:'.$mw;
-					if (!isset($seen[$hash])) {
-						$seen[$hash] = true;
-						$unique[]    = $mw;
-					}
-					continue;
-				}
-
-				// Array -> serialize để tạo key (an toàn cho nested arrays)
-				if (is_array($mw)) {
-					$hash = 'arr:'.serialize($mw);
-					if (!isset($seen[$hash])) {
-						$seen[$hash] = true;
-						$unique[]    = $mw;
-					}
-					continue;
-				}
-
-				// Khác (object/number...) -> cast sang string làm fallback key
-				$hash = 'oth:'.@serialize($mw);
+				$hash = RouteData::middlewareHash($mw);
 				if (!isset($seen[$hash])) {
 					$seen[$hash] = true;
 					$unique[]    = $mw;
