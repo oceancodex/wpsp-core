@@ -1531,6 +1531,9 @@ class Funcs extends BaseInstances {
 			else {
 				$left  = '^' . preg_quote($home, '#') . '/+(?:index\.php/)?';
 				$right = '(?=/?(?:$|[?&\#]))';
+
+				// "$" ở cuối route nghĩa là hết đường dẫn, không phải hết cả query string.
+				$pattern = preg_replace('#(?<!\\\\)\$$#', '', $pattern);
 			}
 
 			if (@preg_match('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', (string)$requestUri)) {

@@ -1274,9 +1274,9 @@ trait RouteTrait {
 	 *
 	 * $class có thể là instance hoặc tên class (tự khởi tạo qua container).
 	 */
-	protected function prepareCallbackFunction($method, $path, $fullPath, $class = null, $args = []): \Closure {
-		return function(...$wpParams) use ($method, $path, $fullPath, $class, $args) {
-			$requestPath = $this->request->getRequestUri();
+	protected function prepareCallbackFunction($method, $path, $fullPath, $class = null, $args = [], $requestPath = null): \Closure {
+		return function(...$wpParams) use ($method, $path, $fullPath, $class, $args, $requestPath) {
+			$requestPath = $requestPath ?? $this->request->getRequestUri();
 
 			// Nếu truyền tên class thay vì instance, tự khởi tạo class với DI.
 			$targetInstance = $class;

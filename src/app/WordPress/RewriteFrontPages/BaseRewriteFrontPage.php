@@ -125,14 +125,13 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 			 * Nếu URL hiện tại không match regex → bỏ qua
 			 * (tránh hook không cần thiết)
 			 */
-			try {
-				$matched = @preg_match('#' . $regexPath . '#u', $requestPath, $matches);
-				if (!$matched) {
-					$matched = @preg_match('#' . $fullPathEx . '#', $requestPath, $matches);
+			$matched = false;
+			foreach ($this->requestPathCandidates($fullPath, $requestPath) as $candidate) {
+				if (@preg_match('#' . $regexPath . '#u', $candidate, $matches) || @preg_match('#' . $fullPathEx . '#', $candidate, $matches)) {
+					$matched     = true;
+					$requestPath = $candidate;
+					break;
 				}
-			}
-			catch (\Throwable $e) {
-				$matched = false;
 			}
 
 			if (!$matched) return;
@@ -336,7 +335,12 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 					$this->maybeNoTemplate();
 //					$callback = $this->prepareCallbackFunction($this->callback_function, $path, $fullPath);
 //					$this->resolveAndCall($callback);
-					$this->autoResolveAndCall($path, $fullPath, $requestPath, $this, $this->callback_function);
+					// Dùng đúng đường dẫn đã khớp ở trên: tham số cuối (vd: {token}) không được dính query string.
+					$method = $this->callback_function ?? '__instanceConstruct';
+					if (method_exists($this, $method)) {
+						$callback = $this->prepareCallbackFunction($method, $path, $fullPath, $this, [], $requestPath);
+						$this->resolveAndCall($callback, [], true, $method);
+					}
 				}, 9999999999);
 			}
 		}
@@ -352,6 +356,23 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 				return $this->funcs->_getResourcesPath('/views/rewrite-front-pages/layout/base.blade.php');
 			}, 9999999999);
 		}
+	}
+
+	/**
+	 * Các dạng của URL hiện tại dùng để so khớp route, theo thứ tự ưu tiên.
+	 *
+	 * Query string và dấu "/" cuối không thuộc đường dẫn, nên /login?a=1 và /login/ vẫn khớp route "login".
+	 * Route tự bắt query string (có "\?" hoặc nhóm tên "queries") thì so với URL đầy đủ trước.
+	 */
+	protected function requestPathCandidates(string $fullPath, string $requestUri): array {
+		[$path, $query] = array_pad(explode('?', $requestUri, 2), 2, null);
+
+		$candidates = [$path, rtrim($path, '/')];
+		$full       = [$requestUri, rtrim($path, '/') . ($query === null ? '' : '?' . $query)];
+
+		$capturesQuery = str_contains($fullPath, '\\?') || str_contains($fullPath, '(?P<queries>');
+
+		return array_values(array_unique($capturesQuery ? array_merge($full, $candidates) : array_merge($candidates, $full)));
 	}
 
 	public function isHierarchicalPostType() {
