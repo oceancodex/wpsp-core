@@ -107,7 +107,7 @@ class Apis extends BaseRoute {
 
 					return $call;
 				},
-				'args' > [
+				'args' => [
 //				    'id' => [
 //					    'validate_callback' => function($param, $request, $key) {
 //						    return is_numeric($param);
@@ -115,17 +115,30 @@ class Apis extends BaseRoute {
 //				    ],
 				],
 				'permission_callback' => function(\WP_REST_Request $wpRestRequest) use ($route, $middlewares) {
-					static $permissionCallback = null;
-					if ($permissionCallback !== null) return $permissionCallback;
-					$permissionCallback = $this->isPassedMiddleware(
-						$middlewares,
-						$this->request,
-						[
-							'wpRestRequest' => $wpRestRequest,
-							'route'         => $route,
-						]
-					);
-					return $permissionCallback;
+					/**
+					 * WordPress gọi lại permission_callback sau khi dispatch (rest_send_allow_header),
+					 * nên cần nhớ kết quả. Chỉ nhớ theo đúng (request object, user): 1 process có thể
+					 * dispatch nhiều request (rest_do_request, batch/v1) với user / tham số khác nhau.
+					 */
+					static $results = null;
+					$results ??= new \WeakMap();
+
+					$userId = get_current_user_id();
+					$cached = $results[$wpRestRequest] ?? [];
+
+					if (!isset($cached[$userId])) {
+						$cached[$userId] = $this->isPassedMiddleware(
+							$middlewares,
+							$this->request,
+							[
+								'wpRestRequest' => $wpRestRequest,
+								'route'         => $route,
+							]
+						);
+						$results[$wpRestRequest] = $cached;
+					}
+
+					return $cached[$userId];
 				},
 			],
 			true
