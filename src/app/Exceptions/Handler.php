@@ -253,7 +253,7 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: 401 - Chưa xác thực</h1><p>'.$message.'</p>',
+			'<h1>ERROR: 401 - Chưa xác thực</h1><p>'.esc_html($message).'</p>',
 			'ERROR: 401 - Chưa xác thực',
 			[
 				'response'  => 401,
@@ -300,7 +300,7 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: 403 - Truy cập bị từ chối</h1><p>'.$message.'</p>',
+			'<h1>ERROR: 403 - Truy cập bị từ chối</h1><p>'.esc_html($message).'</p>',
 			'ERROR: 403 - Truy cập bị từ chối',
 			[
 				'response'  => 403,
@@ -373,7 +373,7 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: '.$statusCode.' - Lỗi HTTP</h1><p>'.$message.'</p>',
+			'<h1>ERROR: '.$statusCode.' - Lỗi HTTP</h1><p>'.esc_html($message).'</p>',
 			'ERROR: '.$statusCode.' - Lỗi HTTP',
 			[
 				'response'  => $statusCode,
@@ -415,7 +415,7 @@ class Handler extends BaseInstances {
 			// Tạo danh sách lỗi HTML.
 			$errorList = '<ul>';
 			foreach ($errors as $error) {
-				$errorList .= '<li>'.$error.'</li>';
+				$errorList .= '<li>'.esc_html($error).'</li>';
 			}
 			$errorList .= '</ul>';
 
@@ -532,11 +532,10 @@ class Handler extends BaseInstances {
 					'data'    => null,
 					'errors'  => [
 						[
-							'type'  => 'QueryException',
-							'error' => $wpdb->last_error ?? null,
+							'type' => 'QueryException',
 						],
 					],
-					'message' => $message,
+					'message' => 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
 				], 500);
 			}
 
@@ -564,7 +563,7 @@ class Handler extends BaseInstances {
 
 			// Sử dụng wp_die.
 			wp_die(
-				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>'.$message.'</p>',
+				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>'.esc_html($message).'</p>',
 				'ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu',
 				[
 					'response'  => 500,
@@ -573,13 +572,14 @@ class Handler extends BaseInstances {
 			);
 		}
 
-		// Production mode.
+		// Production mode: không hiển thị lỗi database.
 		else {
 			// Sử dụng view.
 			try {
-				echo $this->funcs->view('errors.query', [
-					'message' => $message,
-					'error'   => $wpdb->last_error ?? null,
+				echo $this->funcs->view('errors.default', [
+					'message' => 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
+					'code'    => 500,
+					'status'  => 'Lỗi hệ thống',
 				]);
 				exit;
 			}
@@ -588,7 +588,7 @@ class Handler extends BaseInstances {
 
 			// Sử dụng wp_die.
 			wp_die(
-				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>'.$message.'</p>',
+				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.</p>',
 				'ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu',
 				[
 					'response'  => 500,
