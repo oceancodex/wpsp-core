@@ -849,6 +849,18 @@ trait RouteTrait {
 	}
 
 	/**
+	 * Khách chưa đăng nhập bị chặn ở wp-admin → chuyển tới trang đăng nhập như WordPress.
+	 *
+	 * Route chạy ở 'init', trước auth_redirect() của wp-admin/admin.php, nên wp_die(403) tại đây
+	 * sẽ khiến WordPress không bao giờ kịp chuyển hướng. Người đã đăng nhập thiếu quyền vẫn nhận 403.
+	 */
+	protected function redirectGuestToLogin(): void {
+		if (is_admin() && !wp_doing_ajax() && !$this->funcs->_wantsJson() && !is_user_logged_in()) {
+			auth_redirect();
+		}
+	}
+
+	/**
 	 * Gửi response đã chặn route ra client. Trả về true nếu đã gửi.
 	 *
 	 * Nơi gọi nên exit ngay sau khi hàm trả true:
@@ -1995,6 +2007,8 @@ trait RouteTrait {
 		if ($this->sendBlockedMiddlewareResponse($request)) {
 			exit;
 		}
+
+		$this->redirectGuestToLogin();
 
 		$this->abortWithStatus(
 			$this->lastAuthorizationMessage($request) ?? 'This action is unauthorized.',

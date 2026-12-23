@@ -140,6 +140,8 @@ class AdminPages extends BaseRoute {
 					exit;
 				}
 
+				$this->redirectGuestToLogin();
+
 				wp_die(
 					'<h1>ERROR: 403 - Access denied</h1>' .
 					'<p>You are not allowed to access this page.</p>' .
@@ -282,6 +284,8 @@ class AdminPages extends BaseRoute {
 					if ($this->sendBlockedMiddlewareResponse($request)) {
 						exit;
 					}
+
+					$this->redirectGuestToLogin();
 
 					wp_die(
 						'<h1>ERROR: 403 - Access denied</h1>' .
