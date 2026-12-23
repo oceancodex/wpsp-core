@@ -2536,7 +2536,7 @@ trait RouteTrait {
 	 */
 	protected function abortWithStatus(string $message, int $status, string $title, array $headers = []): void {
 		if ($this->funcs->_wantsJson()) {
-			$response = new JsonResponse($this->funcs->_response(false, $message, $status), $status, $headers);
+			$response = new JsonResponse($this->funcs->_response(false, null, $message), $status, $headers);
 			$response->send(...$this->responseSendArgs($response));
 			exit;
 		}
