@@ -360,6 +360,10 @@ class Funcs extends BaseInstances {
 	}
 
 	public function _getAllFilesInFolder($path) {
+		if (!is_dir($path)) {
+			return [];
+		}
+
 		$finder = new \Symfony\Component\Finder\Finder();
 		$finder->files()->in($path);
 		foreach ($finder as $file) {
@@ -411,6 +415,10 @@ class Funcs extends BaseInstances {
 	}
 
 	public function _getAllClassesInDir($path = __DIR__, $namespace = __NAMESPACE__, $depth = null) {
+		if (!is_dir($path)) {
+			return [];
+		}
+
 		$finder = new \Symfony\Component\Finder\Finder();
 		$finder->files()->in($path)->name('*.php');
 
@@ -788,19 +796,31 @@ class Funcs extends BaseInstances {
 		return $auth;
 	}
 
+	/**
+	 * Kiểm tra dữ liệu, trả về các trường hợp lệ. Sai → ném ValidationException.
+	 */
+	public function _validate($data, $rules, $messages = [], $customAttributes = []) {
+		return $this->_app('validator')->make((array)$data, $rules, $messages, $customAttributes)->validate();
+	}
+
 	public function _view($viewName = null, $data = [], $mergeData = [], $instance = false) {
 		/** @var \Illuminate\View\Factory $view */
 		$view = $this->_app('view');
 
-		try {
-			if (!$viewName && $instance) {
-				return $view ?? null;
-			}
+		if (!$viewName) {
+			return $view;
+		}
 
+		try {
 			return $view?->make($viewName, $data, $mergeData);
 		}
 		catch (\Throwable $e) {
-			return '<div class="wrap"><div class="notice notice-error"><p>' . $e->getMessage() . '</p></div></div>';
+			$html = '<div class="wrap"><div class="notice notice-error"><p>' . esc_html($e->getMessage()) . '</p></div></div>';
+
+			// Trả về đối tượng view để nơi gọi vẫn dùng được ->with() và ->render().
+			return $view instanceof \Illuminate\View\Factory
+				? $view->file(__DIR__ . '/resources/views/raw.php', ['html' => $html])
+				: $html;
 		}
 	}
 

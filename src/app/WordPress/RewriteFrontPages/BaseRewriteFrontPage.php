@@ -353,7 +353,15 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 	public function maybeNoTemplate() {
 		if (!$this->useTemplate) {
 			add_filter('template_include', function($template) {
-				return $this->funcs->_getResourcesPath('/views/rewrite-front-pages/layout/base.blade.php');
+				// Plugin viết trên bản LITE dùng base.php.
+				$layouts = array_map([$this->funcs, '_getResourcesPath'], [
+					'/views/rewrite-front-pages/layout/base.blade.php',
+					'/views/rewrite-front-pages/layout/base.php',
+				]);
+				if ($this->isLitePlugin()) {
+					$layouts = array_reverse($layouts);
+				}
+				return is_file($layouts[0]) || !is_file($layouts[1]) ? $layouts[0] : $layouts[1];
 			}, 9999999999);
 		}
 	}

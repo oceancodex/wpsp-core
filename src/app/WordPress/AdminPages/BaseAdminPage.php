@@ -716,4 +716,12 @@ abstract class BaseAdminPage extends BaseInstances {
 
 //	public function localizeScripts() {}
 
+	/**
+	 * Chuyển hướng sau khi xử lý form rồi dừng hẳn. Kết quả hiện bằng Funcs::actionNotice(): ['saved' => 'true'], ['error' => '...'].
+	 */
+	protected function redirectWith(string $url, array $params = []): never {
+		wp_safe_redirect(add_query_arg(array_map(fn($value) => rawurlencode((string)$value), $params), $url));
+		exit;
+	}
+
 }

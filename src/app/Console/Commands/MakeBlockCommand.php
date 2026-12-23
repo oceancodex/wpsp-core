@@ -4,7 +4,6 @@ namespace WPSPCORE\App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Str;
 use WPSPCORE\App\Console\Traits\CommandsTrait;
 
 class MakeBlockCommand extends Command {
@@ -54,7 +53,9 @@ class MakeBlockCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className    = preg_replace('/[^A-Za-z0-9_]/', '_', $name);
-		$blockDirName = Str::slug($name, '-');
+		// Tên thư mục cũng là tên block: chỉ gồm a-z, 0-9, "-" (WordPress không nhận "_" trong tên block).
+		$blockDirName   = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
+		$blockNamespace = str_replace('_', '-', strtolower((string)$appShortName));
 		$createView   = $createView ?? $this->option('view') ?: false;
 		$isBlade      = $createView ? '.blade' : null;
 
@@ -74,8 +75,8 @@ class MakeBlockCommand extends Command {
 		 */
 		$stub = File::get(__DIR__ . '/../Stubs/Blocks/block' . ($createView ? '-view' : '') . '.stub');
 		$stub = str_replace(
-			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}'],
-			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade],
+			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}', '{{ block_namespace }}'],
+			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade, $blockNamespace],
 			$stub
 		);
 		$stub = $this->replaceNamespaces($stub);
@@ -107,8 +108,8 @@ class MakeBlockCommand extends Command {
 			$view = File::get(__DIR__ . '/../Stubs/Blocks/' . $viewFile);
 
 			$view = str_replace(
-				['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}'],
-				[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade],
+				['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}', '{{ block_namespace }}'],
+				[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade, $blockNamespace],
 				$view
 			);
 
@@ -124,8 +125,8 @@ class MakeBlockCommand extends Command {
 		 */
 		$func = File::get(__DIR__ . '/../Funcs/Blocks/block.func');
 		$func = str_replace(
-			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}'],
-			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade],
+			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}', '{{ block_namespace }}'],
+			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade, $blockNamespace],
 			$func
 		);
 
@@ -136,8 +137,8 @@ class MakeBlockCommand extends Command {
 		 */
 		$use = File::get(__DIR__ . '/../Uses/Blocks/block.use');
 		$use = str_replace(
-			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}'],
-			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade],
+			['{{ name }}', '{{ class_name }}', '{{ text_domain }}', '{{ block_dir_name }}', '{{ app_short_name }}', '{{ is_blade }}', '{{ block_namespace }}'],
+			[$name, $className, $textDomain, $blockDirName, $appShortName, $isBlade, $blockNamespace],
 			$use
 		);
 		$use = $this->replaceNamespaces($use);

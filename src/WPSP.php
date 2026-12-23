@@ -4,6 +4,7 @@ namespace WPSPCORE;
 
 use Illuminate\Auth\AuthManager;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Encryption\Encrypter;
@@ -19,6 +20,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Exceptions\Renderer\Listener as ExceptionRendererListener;
 use Illuminate\Process\Factory as ProcessFactory;
 use Illuminate\Support\Timebox;
+use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
 use WPSPCORE\App\View\Directives\adminpagemetaboxes;
 
@@ -83,12 +85,20 @@ abstract class WPSP extends BaseInstances {
 		return $this->application;
 	}
 
+	/** Class Application của plugin, phải kế thừa Illuminate\Foundation\Application. */
+	protected function applicationClass(): string {
+		return Application::class;
+	}
+
 	public function buildApplication($basePath): void {
-		$this->application = Application::configure($basePath)
+		// Plugin không bắt buộc có routes/original/ (vd: plugin viết trên bản LITE).
+		$routes = fn($file) => is_file($path = $this->funcs->_getRoutesPath('/original/' . $file)) ? $path : null;
+
+		$this->application = $this->applicationClass()::configure($basePath)
 			->withRouting(
-				web     : $this->funcs->_getRoutesPath('/original/web.php'),
-				api     : $this->funcs->_getRoutesPath('/original/api.php'),
-				commands: $this->funcs->_getRoutesPath('/original/console.php'),
+				web     : $routes('web.php'),
+				api     : $routes('api.php'),
+				commands: $routes('console.php'),
 				health  : '/up',
 			)
 			->withMiddleware(function(Middleware $middleware) {})
@@ -199,9 +209,13 @@ abstract class WPSP extends BaseInstances {
 	public function extends() {
 		$this->overrideRememberCookieName();
 		$this->registerUserResolverFallback();
+		$this->configureGate();
 	}
 
-	public function extendsConsole() {}
+	public function extendsConsole() {
+		$this->registerUserResolverFallback();
+		$this->configureGate();
+	}
 
 	/*
 	 * Hooks
@@ -433,7 +447,7 @@ abstract class WPSP extends BaseInstances {
 	public function beforeResponse() {}
 
 	public function shareErrorsToViews() {
-		if ($this->application->bound('view') && $this->application->bound('session.store')) {
+		if ($this->application->bound('view') && $this->application->bound('session.store') && method_exists($this->application['view'], 'share')) {
 			$errors = $this->application['session.store']->get('errors', new \Illuminate\Support\ViewErrorBag());
 			$this->application['view']->share('errors', $errors);
 		}
@@ -653,7 +667,13 @@ abstract class WPSP extends BaseInstances {
 	private function registerUserResolverFallback(): void {
 		$configure = function(AuthManager $auth) {
 			$auth->resolveUsersUsing(function($guard = null) use ($auth) {
-				$app = $this->application;
+				$app  = $this->application;
+				$name = $guard ?? $auth->getDefaultDriver();
+
+				// Guard "wordpress" không dùng session của Laravel, trả về \WP_User.
+				if ($app['config']->get("auth.guards.{$name}.driver") === 'wordpress') {
+					return $auth->guard($name)->user();
+				}
 
 				if ($app->bound('session.store') && $app['session.store']->isStarted()) {
 					if ($user = $auth->guard($guard)->user()) {
@@ -676,6 +696,22 @@ abstract class WPSP extends BaseInstances {
 		else {
 			$this->application->afterResolving('auth', $configure);
 		}
+	}
+
+	/**
+	 * Gate: Policy khai báo trong config('auth.policies') và fallback sang capability của WordPress.
+	 */
+	private function configureGate(): void {
+		$configure = function($gate) {
+			foreach ((array)$this->application['config']->get('auth.policies', []) as $class => $policy) {
+				$gate->policy($class, $policy);
+			}
+			CapabilityFallback::register($gate, $this->application);
+		};
+
+		$this->application->resolved(Gate::class)
+			? $configure($this->application[Gate::class])
+			: $this->application->afterResolving(Gate::class, $configure);
 	}
 
 	/**

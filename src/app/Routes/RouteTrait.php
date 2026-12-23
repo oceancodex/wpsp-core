@@ -2,15 +2,20 @@
 
 namespace WPSPCORE\App\Routes;
 
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use WPSPCORE\App\Auth\Access\CapabilityFallback;
+use WPSPCORE\App\Database\OptionModel;
+use WPSPCORE\App\Database\UserModel;
+use WPSPCORE\App\Http\Middleware\ThrottleRequests;
 
 /**
  * RouteTrait — bản CORE.
@@ -1946,7 +1951,18 @@ trait RouteTrait {
 
 		$this->authorizeControllerAction($callback, $callParams);
 
-		return $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams));
+		try {
+			return $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams));
+		}
+		catch (ValidationException $e) {
+			$this->respondValidationFailure($e);
+		}
+		catch (AuthorizationException $e) {
+			if (!$this->isLitePlugin()) {
+				throw $e;
+			}
+			$this->abortWithStatus(esc_html($e->getMessage()), $e->status() ?? 403, '403 - Forbidden');
+		}
 	}
 
 	/**
@@ -2256,7 +2272,6 @@ trait RouteTrait {
 		Model::setConnectionResolver($container['db']);
 		Model::setEventDispatcher($container['events']);
 
-		$this->registerCapabilityGateFallback();
 	}
 
 	/**
@@ -2277,11 +2292,25 @@ trait RouteTrait {
 	}
 
 	/**
-	 * Eloquent model binding cho 1 param (chỉ gọi khi route khớp).
+	 * Model binding cho 1 param (chỉ gọi khi route khớp): Eloquent, OptionModel, UserModel.
+	 *
+	 * OptionModel / UserModel (giống bản LITE) không tìm thấy: param cho phép null → null, ngược lại → 404.
 	 *
 	 * @return array{0: bool, 1: mixed} [là model?, giá trị binding].
 	 */
 	protected function resolveModelParam(\ReflectionParameter $param, string $className, array $sources): array {
+		if (is_subclass_of($className, OptionModel::class) || is_a($className, UserModel::class, true)) {
+			$name  = $param->getName();
+			$id    = $sources['named'][$name] ?? $sources['query'][$name] ?? $sources['post'][$name] ?? null;
+			$model = is_scalar($id) && $id !== '' ? $className::find($id) : null;
+
+			if (!$model && !$param->allowsNull()) {
+				$this->abortWithStatus('Không tìm thấy dữ liệu.', 404, '404 - Not Found');
+			}
+
+			return [true, $model];
+		}
+
 		if (!is_subclass_of($className, Model::class)) {
 			return [false, null];
 		}
@@ -2344,95 +2373,16 @@ trait RouteTrait {
 	 * Nhờ đó ->can('manage_options'), ->can('edit_post', 'post') dùng được mà không cần Gate::define().
 	 */
 	protected function capabilityFallbackEnabled(): bool {
-		try {
-			$value = $this->currentApp()->make('config')->get('auth.capability_fallback', true);
-		}
-		catch (\Throwable $e) {
-			$value = true;
-		}
-
-		return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+		return CapabilityFallback::enabled($this->currentApp());
 	}
 
 	/**
-	 * Đăng ký 1 lần / Gate instance: ability không có Gate::define() và không có Policy
-	 * → để Gate tự hỏi capability WordPress. Nhờ đó Debugbar (và @can, $user->can()...)
-	 * thấy đúng kết quả, không cần Gate::define() từng ability.
-	 */
-	protected function registerCapabilityGateFallback(): void {
-		static $registered = null;
-		$registered ??= new \WeakMap();
-
-		$app = $this->currentApp();
-		if (!$app || !$this->capabilityFallbackEnabled()) {
-			return;
-		}
-
-		$gate = $app->make(\Illuminate\Contracts\Auth\Access\Gate::class);
-
-		if (isset($registered[$gate])) {
-			return;
-		}
-		$registered[$gate] = true;
-
-		$gate->before(function($user, $ability, $arguments = []) use ($gate) {
-			// Đã có Gate::define() → để Gate xử lý bình thường.
-			if ($gate->has($ability)) {
-				return null;
-			}
-
-			// Đối số đầu là model / class có Policy → để Policy xử lý.
-			$first = $arguments[0] ?? null;
-			if ((is_object($first) || (is_string($first) && class_exists($first))) && $gate->getPolicyFor($first)) {
-				return null;
-			}
-
-			[$allowed] = $this->authorizeCapability($ability, (array)$arguments);
-
-			// Chỉ "cho phép" mới ghi đè. Không có quyền → null để Gate xử lý tiếp,
-			// không chặn nhầm các after callback / ability khác.
-			return $allowed ? true : null;
-		});
-	}
-
-	/**
-	 * Kiểm tra bằng user_can() của WordPress với user WordPress đang đăng nhập.
-	 * Đối số: model (getKey / ID / id) / số → ID; tên class → bỏ qua; scalar khác → giữ nguyên.
-	 * Khách → từ chối.
+	 * Kiểm tra bằng user_can() của WordPress với user WordPress đang đăng nhập (xem CapabilityFallback).
 	 *
 	 * @return array{0: bool, 1: ?string}
 	 */
 	protected function authorizeCapability(string $ability, array $arguments = []): array {
-		if (!function_exists('user_can') || !function_exists('wp_get_current_user')) {
-			return [false, null];
-		}
-
-		$wpUser = wp_get_current_user();
-
-		if (!$wpUser instanceof \WP_User || !$wpUser->exists()) {
-			return [false, null];
-		}
-
-		$capabilityArgs = [];
-		foreach ($arguments as $argument) {
-			if (is_object($argument)) {
-				$id = method_exists($argument, 'getKey') ? $argument->getKey() : ($argument->ID ?? $argument->id ?? null);
-				if (is_numeric($id)) {
-					$capabilityArgs[] = (int)$id;
-				}
-			}
-			elseif (is_int($argument) || (is_string($argument) && ctype_digit($argument))) {
-				$capabilityArgs[] = (int)$argument;
-			}
-			elseif (is_string($argument) && class_exists($argument)) {
-				continue;
-			}
-			elseif (is_scalar($argument)) {
-				$capabilityArgs[] = $argument;
-			}
-		}
-
-		return [(bool)user_can($wpUser, $ability, ...$capabilityArgs), null];
+		return [CapabilityFallback::check($ability, $arguments), null];
 	}
 
 	/**
@@ -2570,6 +2520,33 @@ trait RouteTrait {
 	 */
 	protected function defaultHookPrefix(): string {
 		return 'wpsp';
+	}
+
+	/** Plugin viết trên bản LITE nhưng chạy trên WPSPCORE. */
+	protected function isLitePlugin(): bool {
+		return $this->currentApp() instanceof \WPSPCORELITE\App\Application;
+	}
+
+	/**
+	 * Plugin LITE không có exception handler và view cũng không đọc $errors → trả 422 giống bản LITE.
+	 * Plugin khác: ném lại để exception handler của plugin xử lý (redirect kèm lỗi, JSON...).
+	 */
+	protected function respondValidationFailure(ValidationException $e): never {
+		if (!$this->isLitePlugin()) {
+			throw $e;
+		}
+
+		if ($this->funcs->_wantsJson()) {
+			wp_send_json($this->funcs->_response(false, null, $e->getMessage()) + ['errors' => $e->errors()], $e->status);
+		}
+
+		$items = array_map(fn($message) => '<li>' . esc_html($message) . '</li>', array_merge(...array_values($e->errors())));
+
+		wp_die('<h1>Dữ liệu không hợp lệ</h1><ul>' . implode('', $items) . '</ul>', 'Dữ liệu không hợp lệ', [
+			'back_link' => true,
+			'response'  => $e->status,
+		]);
+		exit;
 	}
 
 	/*

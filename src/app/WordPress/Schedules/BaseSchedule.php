@@ -54,6 +54,12 @@ abstract class BaseSchedule extends BaseInstances {
 		$hook        = $hook ?? $this->hook;
 		$interval    = $interval ?? $this->interval;
 
+		// Interval trong route đã đổi → hủy lịch cũ để đăng ký lại theo interval mới.
+		$current = wp_get_schedule($hook);
+		if ($current && $current !== $interval) {
+			wp_unschedule_hook($hook);
+		}
+
 		// Đăng ký schedule nếu chưa tồn lại.
 		if (!wp_next_scheduled($hook)) {
 			wp_schedule_event(time(), $interval, $hook);

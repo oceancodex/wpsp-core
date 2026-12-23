@@ -16,7 +16,7 @@ class MakeAdminPageCommand extends Command {
         {--parent= : The slug of the parent admin page}
         {--view : Create view files for this admin page}';
 
-	protected $description = 'Create a new admin page. | Eg: php artisan make:admin-page custom-admin-page --child --parent=parent-admin-page-slug --view';
+	protected $description = 'Create a new admin page. | Eg: php artisan make:admin-page custom-admin-page --parent=parent-admin-page-slug --view';
 
 	public function handle() {
 		/**

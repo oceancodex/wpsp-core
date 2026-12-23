@@ -2,7 +2,15 @@
 
 namespace WPSPCORE\App\Providers;
 
+use Illuminate\Auth\AuthManager;
+use Illuminate\Cache\CacheManager;
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\ServiceProvider;
+use WPSPCORE\App\Auth\WordPressGuard;
+use WPSPCORE\App\Cache\WordPressDrivers;
+use WPSPCORE\App\View\PhpEngine;
 
 class AppServiceProvider extends ServiceProvider {
 
@@ -10,17 +18,31 @@ class AppServiceProvider extends ServiceProvider {
 	 * Register any application services.
 	 */
 	public function register() {
-		//
+		// Tên binding dùng chung với bản LITE.
+		$this->app->alias(Gate::class, 'gate');
+		$this->app->alias(RateLimiter::class, 'rate.limiter');
+		$this->app->alias('validator', 'validation');
+		$this->app->alias(Kernel::class, 'commands');
+
+		// Driver "wordpress" cho guard, "transient" / "object" / "phpfastcache" cho cache.
+		$this->callAfterResolving('auth', fn(AuthManager $auth) => $auth->extend('wordpress', fn() => new WordPressGuard()));
+		$this->callAfterResolving('cache', fn(CacheManager $cache) => WordPressDrivers::register($cache));
+
+		// View PHP thuần có $this->extends(), section(), yield()...
+		$this->callAfterResolving('view.engine.resolver', fn($resolver) => $resolver->register('php', fn() => new PhpEngine()));
 	}
 
 	/**
 	 * Bootstrap any application services.
 	 */
 	public function boot() {
-		$this->app['view']->prependNamespace(
-			'laravel-exceptions-renderer',
-			__DIR__.'/../../resources/views/exceptions/renderer'
-		);
+		// Plugin có thể thay "view" bằng engine khác (vd: BladeOne).
+		if ($this->app['view'] instanceof \Illuminate\View\Factory) {
+			$this->app['view']->prependNamespace(
+				'laravel-exceptions-renderer',
+				__DIR__.'/../../resources/views/exceptions/renderer'
+			);
+		}
 	}
 
 }

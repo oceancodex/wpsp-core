@@ -114,4 +114,21 @@ trait CommandsTrait {
 		return $str;
 	}
 
+	/*
+	 * Cùng API với bản LITE. WPSPCORE luôn có Blade.
+	 */
+
+	public function usesBlade() {
+		return true;
+	}
+
+	public function viewExtension() {
+		return '.blade.php';
+	}
+
+	/** Lấy nội dung view mẫu trong /Console/Views/. */
+	public function getViewStub($group, $file) {
+		return File::get(__DIR__ . '/../Views/' . $group . '/' . $file);
+	}
+
 }

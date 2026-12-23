@@ -105,6 +105,80 @@ abstract class BaseListTable extends \WP_List_Table {
 	}
 
 	/**
+	 * Thao tác hàng loạt đang được gửi lên và đã kiểm tra nonce + quyền, hoặc null.
+	 *
+	 * Chỉ nhận action có trong get_bulk_actions(): form khác trong cùng trang cũng gửi field "action"
+	 * (vd: create_role), không được coi là thao tác của bảng.
+	 */
+	protected function verifiedBulkAction(string $capability = 'manage_options'): ?string {
+		$action = $this->current_action();
+
+		if (!$action || !array_key_exists($action, $this->get_bulk_actions())) {
+			return null;
+		}
+
+		$nonce = $_REQUEST['_wpnonce'] ?? '';
+
+		if (!current_user_can($capability) || !is_string($nonce) || !wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
+			wp_die('Sorry, you are not allowed to perform this action.', '', ['response' => 403, 'back_link' => true]);
+		}
+
+		return $action;
+	}
+
+	/** ID các dòng được chọn. */
+	protected function selectedItems(): array {
+		$items = $this->request->query('items');
+		return array_values(array_unique(array_filter(array_map('absint', is_array($items) ? $items : []))));
+	}
+
+	/**
+	 * Tìm kiếm, sắp xếp và phân trang cho dữ liệu đã có sẵn trong bộ nhớ.
+	 *
+	 * @return array{0: array, 1: int} [các dòng của trang hiện tại, tổng số dòng]
+	 */
+	protected function paginateRows(array $rows, array $options): array {
+		$search  = trim((string)($options['search'] ?? ''));
+		$columns = $options['search_columns'] ?? [];
+		$orderby = $options['orderby'] ?? null;
+		$perPage = max(1, (int)($options['per_page'] ?? 20));
+		$paged   = max(1, (int)($options['paged'] ?? 1));
+
+		if ($search !== '') {
+			$rows = array_filter($rows, function($row) use ($search, $columns) {
+				foreach ($columns as $column) {
+					if (is_scalar($row[$column] ?? null) && mb_stripos((string)$row[$column], $search) !== false) {
+						return true;
+					}
+				}
+				return false;
+			});
+		}
+
+		if (is_string($orderby) && array_key_exists($orderby, $this->get_sortable_columns())) {
+			usort($rows, fn($a, $b) => is_numeric($a[$orderby] ?? null) && is_numeric($b[$orderby] ?? null)
+				? $a[$orderby] <=> $b[$orderby]
+				: strcasecmp((string)($a[$orderby] ?? ''), (string)($b[$orderby] ?? '')));
+			if (strtolower((string)($options['order'] ?? 'asc')) === 'desc') {
+				$rows = array_reverse($rows);
+			}
+		}
+
+		return [array_slice($rows, ($paged - 1) * $perPage, $perPage), count($rows)];
+	}
+
+	/** URL chạy 1 thao tác của bảng cho đúng 1 dòng, đã kèm nonce. */
+	protected function rowActionUrl(string $action, $id): string {
+		return wp_nonce_url(add_query_arg([
+			'page'    => $this->request->query('page'),
+			'tab'     => $this->request->query('tab'),
+			'action'  => $action,
+			'action2' => '-1',
+			'items'   => [$id],
+		], admin_url('admin.php')), 'bulk-' . $this->_args['plural']);
+	}
+
+	/**
 	 * Redirects the request after processing a bulk action by removing unnecessary query variables
 	 * from the URL to prevent repetition of the same actions.
 	 *
