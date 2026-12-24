@@ -4,6 +4,7 @@ namespace WPSPCORE\App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use WPSPCORE\App\Console\Traits\CommandsTrait;
 
 class MakeBlockCommand extends Command {
@@ -53,8 +54,8 @@ class MakeBlockCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className    = preg_replace('/[^A-Za-z0-9_]/', '_', $name);
-		// Tên thư mục cũng là tên block: chỉ gồm a-z, 0-9, "-" (WordPress không nhận "_" trong tên block).
-		$blockDirName   = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
+		$blockDirName = Str::slug($name, '-');
+		// WordPress không nhận "_" trong tên block.
 		$blockNamespace = str_replace('_', '-', strtolower((string)$appShortName));
 		$createView   = $createView ?? $this->option('view') ?: false;
 		$isBlade      = $createView ? '.blade' : null;

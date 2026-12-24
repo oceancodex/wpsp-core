@@ -102,11 +102,11 @@ trait CommandsTrait {
 			$str = preg_replace("/($uni)/u", $nonUnicode, $str);
 		}
 
-		// 3. Thay thế các ký tự không phải chữ cái, số, hoặc khoảng trắng thành khoảng trắng
-		$str = preg_replace('/[^a-z0-9\s]/u', '', $str);
+		// 3. Xóa các ký tự không phải chữ cái, số, khoảng trắng, "-" hoặc "_"
+		$str = preg_replace('/[^a-z0-9\s_-]/u', '', $str);
 
-		// 4. Thay thế khoảng trắng liên tiếp bằng ký tự separator
-		$str = preg_replace('/[\s]+/', $separator, $str);
+		// 4. Thay thế khoảng trắng, "-", "_" liên tiếp bằng ký tự separator (giống Str::slug của Laravel)
+		$str = preg_replace('/[\s_-]+/', $separator, $str);
 
 		// 5. Cắt bỏ separator thừa ở đầu và cuối chuỗi
 		$str = trim($str, $separator);
