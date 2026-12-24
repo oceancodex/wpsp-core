@@ -13,7 +13,7 @@ class {{ class_name }} extends BasePostTypeColumn {
 	public $column_title            = '{{ name }}';
 	public $column_add_priority     = 9999;
 	public $column_content_priority = 9999;
-	public $post_types              = ['post', 'wpsp_content'];
+	public $post_types              = ['post', '{{ demo_name }}_content'];
 //	public $before_column           = [];
 //	public $after_column            = [];
 //	public $position                = null;

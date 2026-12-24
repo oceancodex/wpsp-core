@@ -30,7 +30,7 @@ class Actions extends BaseRoute {
 		$acceptedArgs  = $route->args['accepted_args'] ?? 1;
 
 		if ($this->isPassedMiddleware($middlewares, $this->request, ['route' => $route])) {
-			if (is_array($callback) || is_callable($callback) || is_null($callback[1])) {
+			if (is_array($callback) || is_callable($callback)) {
 				$constructParams = [
 					$this->funcs->_getMainPath(),
 					$this->funcs->_getRootNamespace(),
@@ -40,7 +40,7 @@ class Actions extends BaseRoute {
 						'path_regex'        => $pathRegex,
 						'full_path'         => $fullPath,
 						'full_path_regex'   => $fullPathRegex,
-						'callback_function' => $callback[1] ?? null,
+						'callback_function' => is_array($callback) ? ($callback[1] ?? null) : null, // Callback có thể là closure.
 					],
 				];
 
@@ -86,7 +86,9 @@ class Actions extends BaseRoute {
 				 * - updatePost(TestService $testService, $post_id, $post, $update, Request $request)
 				 */
 				$hookCallback = function(...$wpParams) use ($path, $fullPath, $requestPath, $callback, $route) {
-					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route], $wpParams);
+					[$target, $method] = is_array($callback) ? $callback : [$callback, null];
+
+					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $target, $method, ['route' => $route], $wpParams);
 
 					return $this->resolveAndCall(
 						$callback,

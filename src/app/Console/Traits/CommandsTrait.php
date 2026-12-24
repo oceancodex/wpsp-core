@@ -22,7 +22,17 @@ trait CommandsTrait {
 		$content = str_replace('{{ coreNamespace }}', $this->coreNamespace, $content);
 		$content = str_replace('{{ root_namespace }}', $this->funcs->rootNamespace, $content);
 		$content = str_replace('{{ core_namespace }}', $this->coreNamespace, $content);
+		$content = str_replace('{{ demo_name }}', $this->demoName(), $content);
 		return $content;
+	}
+
+	/**
+	 * Tên các trang mẫu trong plugin. Installer đổi tên này theo tên ngắn của plugin;
+	 * plugin tạo bằng installer cũ vẫn giữ "wpsp".
+	 */
+	public function demoName() {
+		$shortName = $this->funcs->_getAppShortName();
+		return is_dir($this->funcs->_getResourcesPath('/views/admin-pages/' . $shortName)) ? $shortName : 'wpsp';
 	}
 
 	public function validateClassName($className = null, $inputName = 'name') {
