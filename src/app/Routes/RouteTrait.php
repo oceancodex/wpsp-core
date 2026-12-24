@@ -5,6 +5,7 @@ namespace WPSPCORE\App\Routes;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
@@ -1957,9 +1958,12 @@ trait RouteTrait {
 		catch (ValidationException $e) {
 			$this->respondValidationFailure($e);
 		}
+		catch (ModelNotFoundException $e) {
+			$this->renderByPluginHandler($e);
+		}
 		catch (AuthorizationException $e) {
 			if (!$this->isLitePlugin()) {
-				throw $e;
+				$this->renderByPluginHandler($e);
 			}
 			$this->abortWithStatus(esc_html($e->getMessage()), $e->status() ?? 403, '403 - Forbidden');
 		}
@@ -2528,12 +2532,31 @@ trait RouteTrait {
 	}
 
 	/**
+	 * Trả response cho exception bằng Handler của plugin (App\Widen\Exceptions\Handler).
+	 *
+	 * - app.debug = true: ném lại, exception handler toàn cục mà plugin đã đăng ký sẽ xử lý.
+	 * - app.debug = false: plugin không đăng ký handler toàn cục (tránh ảnh hưởng website), nên phải gọi trực tiếp,
+	 *   nếu không exception thông thường (422, 403, 404) sẽ thành Fatal error.
+	 */
+	protected function renderByPluginHandler(\Throwable $e): never {
+		$handler = $this->funcs->_getRootNamespace() . '\\App\\Widen\\Exceptions\\Handler';
+
+		if (filter_var($this->funcs->_config('app.debug'), FILTER_VALIDATE_BOOLEAN) || !is_callable([$handler, 'instance'])) {
+			throw $e;
+		}
+
+		$handler::instance()->report($e);
+		$handler::instance()->render($e);
+		exit;
+	}
+
+	/**
 	 * Plugin LITE không có exception handler và view cũng không đọc $errors → trả 422 giống bản LITE.
-	 * Plugin khác: ném lại để exception handler của plugin xử lý (redirect kèm lỗi, JSON...).
+	 * Plugin khác: để exception handler của plugin xử lý (trang lỗi, JSON...).
 	 */
 	protected function respondValidationFailure(ValidationException $e): never {
 		if (!$this->isLitePlugin()) {
-			throw $e;
+			$this->renderByPluginHandler($e);
 		}
 
 		if ($this->funcs->_wantsJson()) {
