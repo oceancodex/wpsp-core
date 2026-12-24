@@ -35,6 +35,19 @@ trait CommandsTrait {
 		return is_dir($this->funcs->_getResourcesPath('/views/admin-pages/' . $shortName)) ? $shortName : 'wpsp';
 	}
 
+	/**
+	 * Chu kỳ "everyMinute" trong plugin mẫu được đăng ký kèm tên ngắn của plugin để không trùng với plugin khác.\
+	 * Plugin tạo từ bản cũ vẫn đăng ký "everyMinute" thì giữ nguyên.
+	 */
+	public function wordpressInterval($interval) {
+		$routeFile = $this->funcs->mainPath . '/routes/Schedules.php';
+		$name      = $this->funcs->_getAppShortName() . '_every_minute';
+		if ($interval === 'everyMinute' && is_file($routeFile) && str_contains(file_get_contents($routeFile), "Route::interval('" . $name . "'")) {
+			return $name;
+		}
+		return $interval;
+	}
+
 	public function validateClassName($className = null, $inputName = 'name') {
 		if (empty($className) || @preg_match('/[^A-Za-z0-9_]/', $className)) {
 			$this->error('The ' . $inputName . ': "' . $className . '" is invalid! Allow characters: A-Z, a-z, 0-9, _');

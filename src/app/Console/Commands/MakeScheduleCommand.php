@@ -55,6 +55,11 @@ class MakeScheduleCommand extends Command {
 		$type      = $type ?? $this->option('type') ?: 'wordpress';
 		$interval  = $interval ?? $this->argument('interval') ?: 'everyMinute';
 
+		// Lịch của WordPress cần tên chu kỳ đã đăng ký trong routes/Schedules.php.
+		if ($type !== 'wpsp') {
+			$interval = $this->wordpressInterval($interval);
+		}
+
 		// Kiểm tra chuỗi hợp lệ.
 		$this->validateSlug($hook, 'hook');
 		$this->validateClassName($interval, 'interval');
