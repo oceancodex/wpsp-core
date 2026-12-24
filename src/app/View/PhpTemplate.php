@@ -6,7 +6,7 @@ use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Support\HtmlString;
 
 /**
- * $this trong file view PHP thuần. Cùng API với WPSPCORELITE\App\View\View của bản LITE.
+ * $this trong file view PHP thuần.
  *
  * Section và stack nằm trong View Factory của Laravel, nên view PHP và view Blade kế thừa, include lẫn nhau được.
  *

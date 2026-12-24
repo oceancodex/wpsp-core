@@ -85,16 +85,11 @@ abstract class WPSP extends BaseInstances {
 		return $this->application;
 	}
 
-	/** Class Application của plugin, phải kế thừa Illuminate\Foundation\Application. */
-	protected function applicationClass(): string {
-		return Application::class;
-	}
-
 	public function buildApplication($basePath): void {
-		// Plugin không bắt buộc có routes/original/ (vd: plugin viết trên bản LITE).
+		// Plugin không bắt buộc có routes/original/.
 		$routes = fn($file) => is_file($path = $this->funcs->_getRoutesPath('/original/' . $file)) ? $path : null;
 
-		$this->application = $this->applicationClass()::configure($basePath)
+		$this->application = Application::configure($basePath)
 			->withRouting(
 				web     : $routes('web.php'),
 				api     : $routes('api.php'),

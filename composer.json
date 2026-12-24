@@ -18,10 +18,7 @@
 		"psr-4": {
 			"WPSPCORE\\": "src/",
 			"WPSPCORE\\App\\": "src/app/"
-		},
-		"files": [
-			"lite/autoload.php"
-		]
+		}
 	},
 	"autoload-dev": {},
 	"authors": [

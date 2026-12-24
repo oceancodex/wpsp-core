@@ -922,7 +922,7 @@ trait RouteTrait {
 
 		// Middleware gọi abort(404), abort(403)...
 		if ($response instanceof HttpExceptionInterface) {
-			$this->respondHttpException($response);
+			$this->renderByPluginHandler($response);
 		}
 
 		// Response có send(): Symfony / Illuminate / Lite Response, RedirectResponse...
@@ -1970,23 +1970,20 @@ trait RouteTrait {
 			return $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams));
 		}
 		catch (ValidationException $e) {
-			$this->respondValidationFailure($e);
+			$this->renderByPluginHandler($e);
 		}
 		catch (HttpResponseException $e) {
 			// abort($response), throw new HttpResponseException($response).
 			$this->sendResponseAndExit($e->getResponse());
 		}
 		catch (HttpExceptionInterface $e) {
-			$this->respondHttpException($e);
+			$this->renderByPluginHandler($e);
 		}
 		catch (ModelNotFoundException $e) {
 			$this->renderByPluginHandler($e);
 		}
 		catch (AuthorizationException $e) {
-			if (!$this->isLitePlugin()) {
-				$this->renderByPluginHandler($e);
-			}
-			$this->abortWithStatus(esc_html($e->getMessage()), $e->status() ?? 403, '403 - Forbidden');
+			$this->renderByPluginHandler($e);
 		}
 	}
 
@@ -2545,26 +2542,6 @@ trait RouteTrait {
 		return 'wpsp';
 	}
 
-	/** Plugin viết trên bản LITE nhưng chạy trên WPSPCORE. */
-	protected function isLitePlugin(): bool {
-		return $this->currentApp() instanceof \WPSPCORELITE\App\Application;
-	}
-
-	/**
-	 * abort(404), abort(403, 'message')... → trang lỗi / JSON với đúng status code.
-	 */
-	protected function respondHttpException(HttpExceptionInterface $e): never {
-		if (!$this->isLitePlugin()) {
-			$this->renderByPluginHandler($e);
-		}
-
-		$status = $e->getStatusCode();
-		$text   = Response::$statusTexts[$status] ?? 'Error';
-
-		$this->abortWithStatus(esc_html($e->getMessage() ?: $text), $status, $status . ' - ' . $text, $e->getHeaders());
-		exit;
-	}
-
 	protected function sendResponseAndExit(Response $response): never {
 		$response->send(...$this->responseSendArgs($response));
 		exit;
@@ -2587,28 +2564,6 @@ trait RouteTrait {
 
 		$handler::instance()->report($e);
 		$handler::instance()->render($e);
-		exit;
-	}
-
-	/**
-	 * Plugin LITE không có exception handler và view cũng không đọc $errors → trả 422 giống bản LITE.
-	 * Plugin khác: để exception handler của plugin xử lý (trang lỗi, JSON...).
-	 */
-	protected function respondValidationFailure(ValidationException $e): never {
-		if (!$this->isLitePlugin()) {
-			$this->renderByPluginHandler($e);
-		}
-
-		if ($this->funcs->_wantsJson()) {
-			wp_send_json($this->funcs->_response(false, null, $e->getMessage()) + ['errors' => $e->errors()], $e->status);
-		}
-
-		$items = array_map(fn($message) => '<li>' . esc_html($message) . '</li>', array_merge(...array_values($e->errors())));
-
-		wp_die('<h1>Dữ liệu không hợp lệ</h1><ul>' . implode('', $items) . '</ul>', 'Dữ liệu không hợp lệ', [
-			'back_link' => true,
-			'response'  => $e->status,
-		]);
 		exit;
 	}
 

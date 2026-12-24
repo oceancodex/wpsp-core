@@ -7,8 +7,6 @@ use Illuminate\Contracts\Auth\StatefulGuard;
 /**
  * Guard "wordpress": đăng nhập bằng tài khoản và cookie của WordPress, user() trả về \WP_User.
  *
- * Cùng hành vi với WPSPCORELITE\App\Auth\AuthManager của bản LITE, nên code viết cho Lite chạy được trên WPSPCORE.
- *
  *     // config/auth.php
  *     'guards' => ['wordpress' => ['driver' => 'wordpress']],
  *
