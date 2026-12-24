@@ -2,6 +2,7 @@
 
 namespace WPSPCORE\App\Routes\Apis;
 
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Routes\BaseRoute;
 
 /**
@@ -135,6 +136,14 @@ class Apis extends BaseRoute {
 								'route'         => $route,
 							]
 						);
+
+						// Middleware gọi abort(404, '...') → REST trả đúng status + message, thay vì 401 / 403 mặc định.
+						$blocked = $cached[$userId] ? null : $this->getBlockedMiddlewareResponse($this->request);
+						if ($blocked instanceof HttpExceptionInterface) {
+							$status           = $blocked->getStatusCode();
+							$cached[$userId] = new \WP_Error('rest_http_' . $status, $blocked->getMessage() ?: get_status_header_desc($status), ['status' => $status]);
+						}
+
 						$results[$wpRestRequest] = $cached;
 					}
 

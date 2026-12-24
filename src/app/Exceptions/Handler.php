@@ -5,6 +5,8 @@ namespace WPSPCORE\App\Exceptions;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Facade;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Exceptions\Renderer as WPSPRenderer;
 use WPSPCORE\App\Routes\RouteManager;
 use WPSPCORE\BaseInstances;
@@ -52,6 +54,13 @@ class Handler extends BaseInstances {
 				// Nếu render() gặp lỗi, fallback sang Ignition
 				$this->fallbackException($e);
 			}
+		}
+
+		// abort(404), abort(403)... của Laravel ném HttpException của Symfony (không có render())
+		// → trang lỗi với đúng status code, kể cả khi bật debug (giống Laravel).
+		if ($e instanceof HttpExceptionInterface) {
+			$this->handleHttpException($e);
+			exit;
 		}
 	}
 
@@ -311,7 +320,7 @@ class Handler extends BaseInstances {
 
 	protected function handleHttpException(\Throwable $e) {
 		$statusCode = method_exists($e, 'getStatusCode') ? $e->getStatusCode() : 500;
-		$message    = $e->getMessage();
+		$message    = $e->getMessage() ?: (Response::$statusTexts[$statusCode] ?? '');
 		$headers    = method_exists($e, 'getHeaders') ? $e->getHeaders() : [];
 
 		status_header($statusCode);

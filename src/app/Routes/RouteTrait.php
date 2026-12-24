@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Database\OptionModel;
 use WPSPCORE\App\Database\UserModel;
@@ -419,25 +420,33 @@ trait RouteTrait {
 			return $this->makeNextResponse();
 		};
 
-		if ($mw['type'] === 'closure') {
-			// Tham số thừa được PHP bỏ qua nếu closure không khai báo $args.
-			$res = ($mw['closure'])($request, $next, $mw['args']);
-		}
-		else {
-			$class = $mw['class'];
-
-			if (!class_exists($class)) {
-				return false;
+		try {
+			if ($mw['type'] === 'closure') {
+				// Tham số thừa được PHP bỏ qua nếu closure không khai báo $args.
+				$res = ($mw['closure'])($request, $next, $mw['args']);
 			}
+			else {
+				$class = $mw['class'];
 
-			$instance = $this->containerMake($class);
-			$method   = method_exists($instance, $mw['method']) ? $mw['method'] : 'handle';
+				if (!class_exists($class)) {
+					return false;
+				}
 
-			$res = $this->callWithContainer([$instance, $method], [
-				'request' => $request,
-				'next'    => $next,
-				'args'    => $mw['args'] ?? null,
-			]);
+				$instance = $this->containerMake($class);
+				$method   = method_exists($instance, $mw['method']) ? $mw['method'] : 'handle';
+
+				$res = $this->callWithContainer([$instance, $method], [
+					'request' => $request,
+					'next'    => $next,
+					'args'    => $mw['args'] ?? null,
+				]);
+			}
+		}
+		catch (HttpExceptionInterface|HttpResponseException $e) {
+			// abort() trong middleware = chặn route này. Không dừng request tại đây, vì middleware của
+			// nhiều route (menu, widget...) chạy trên mọi trang; trang lỗi chỉ gửi khi route được truy cập.
+			$this->rememberBlockedMiddlewareResponse($request, $e instanceof HttpResponseException ? $e->getResponse() : $e);
+			return false;
 		}
 
 		$passed = $this->isPassedResult($res, $nextCalled);
@@ -909,6 +918,11 @@ trait RouteTrait {
 
 		if (function_exists('do_action')) {
 			do_action($this->hookPrefix() . '_before_send_middleware_response', $response, $request);
+		}
+
+		// Middleware gọi abort(404), abort(403)...
+		if ($response instanceof HttpExceptionInterface) {
+			$this->respondHttpException($response);
 		}
 
 		// Response có send(): Symfony / Illuminate / Lite Response, RedirectResponse...
@@ -1958,6 +1972,13 @@ trait RouteTrait {
 		catch (ValidationException $e) {
 			$this->respondValidationFailure($e);
 		}
+		catch (HttpResponseException $e) {
+			// abort($response), throw new HttpResponseException($response).
+			$this->sendResponseAndExit($e->getResponse());
+		}
+		catch (HttpExceptionInterface $e) {
+			$this->respondHttpException($e);
+		}
 		catch (ModelNotFoundException $e) {
 			$this->renderByPluginHandler($e);
 		}
@@ -2490,9 +2511,7 @@ trait RouteTrait {
 		}
 
 		if ($e instanceof HttpResponseException) {
-			$response = $e->getResponse();
-			$response->send(...$this->responseSendArgs($response));
-			exit;
+			$this->sendResponseAndExit($e->getResponse());
 		}
 
 		$this->abortWithStatus($this->safeErrorMessage($e), 500, '500 - Internal Server Error');
@@ -2532,16 +2551,37 @@ trait RouteTrait {
 	}
 
 	/**
+	 * abort(404), abort(403, 'message')... → trang lỗi / JSON với đúng status code.
+	 */
+	protected function respondHttpException(HttpExceptionInterface $e): never {
+		if (!$this->isLitePlugin()) {
+			$this->renderByPluginHandler($e);
+		}
+
+		$status = $e->getStatusCode();
+		$text   = Response::$statusTexts[$status] ?? 'Error';
+
+		$this->abortWithStatus(esc_html($e->getMessage() ?: $text), $status, $status . ' - ' . $text, $e->getHeaders());
+		exit;
+	}
+
+	protected function sendResponseAndExit(Response $response): never {
+		$response->send(...$this->responseSendArgs($response));
+		exit;
+	}
+
+	/**
 	 * Trả response cho exception bằng Handler của plugin (App\Widen\Exceptions\Handler).
 	 *
-	 * - app.debug = true: ném lại, exception handler toàn cục mà plugin đã đăng ký sẽ xử lý.
-	 * - app.debug = false: plugin không đăng ký handler toàn cục (tránh ảnh hưởng website), nên phải gọi trực tiếp,
-	 *   nếu không exception thông thường (422, 403, 404) sẽ thành Fatal error.
+	 * Gọi trực tiếp thay vì ném lại, vì:
+	 * - app.debug = false: plugin không đăng ký handler toàn cục (tránh ảnh hưởng website),
+	 *   exception thông thường (422, 403, 404) sẽ thành Fatal error.
+	 * - app.debug = true: khối catch bên ngoài có thể nuốt exception trước khi tới handler toàn cục.
 	 */
 	protected function renderByPluginHandler(\Throwable $e): never {
 		$handler = $this->funcs->_getRootNamespace() . '\\App\\Widen\\Exceptions\\Handler';
 
-		if (filter_var($this->funcs->_config('app.debug'), FILTER_VALIDATE_BOOLEAN) || !is_callable([$handler, 'instance'])) {
+		if (!is_callable([$handler, 'instance'])) {
 			throw $e;
 		}
 
