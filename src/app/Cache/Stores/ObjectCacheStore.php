@@ -7,6 +7,7 @@ use Illuminate\Contracts\Cache\Lock as LockContract;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Cache\TaggableStore;
 use WPSPCORE\App\Cache\Locks\ObjectCacheLock;
+use WPSPCORE\App\Cache\RuntimeExpiration;
 
 /**
  * Cache store on the WordPress object cache API (driver "object"), the equivalent of
@@ -36,7 +37,7 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 
 	public function get($key): mixed {
 		$found = false;
-		$value = wp_cache_get($this->itemKey($key), $this->group, false, $found);
+		$value = RuntimeExpiration::get($this->itemKey($key), $this->group, $found);
 
 		return $found ? $value : null;
 	}
@@ -66,14 +67,24 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 			$value = $values[$itemKey] ?? false;
 
 			// false means "miss" for wp_cache_get_multiple(); double-check in case false was cached.
-			$result[$key] = $value === false ? $this->get($key) : $value;
+			// Expired values may still be in the runtime cache: get() handles them.
+			$result[$key] = $value === false || RuntimeExpiration::expired($itemKey, $this->group) ? $this->get($key) : $value;
 		}
 
 		return $result;
 	}
 
 	public function put($key, $value, $seconds): bool {
-		return (bool) wp_cache_set($this->itemKey($key), $value, $this->group, max(1, (int) $seconds));
+		$itemKey = $this->itemKey($key);
+		$seconds = max(1, (int) $seconds);
+
+		if (!wp_cache_set($itemKey, $value, $this->group, $seconds)) {
+			return false;
+		}
+
+		RuntimeExpiration::remember($itemKey, $this->group, $seconds);
+
+		return true;
 	}
 
 	public function putMany(array $values, $seconds): bool {
@@ -89,7 +100,15 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 				$data[$this->itemKey($key)] = $value;
 			}
 
-			return !in_array(false, (array) wp_cache_set_multiple($data, $this->group, $seconds), true);
+			$saved = (array) wp_cache_set_multiple($data, $this->group, $seconds);
+
+			foreach ($data as $itemKey => $value) {
+				if (($saved[$itemKey] ?? false) !== false) {
+					RuntimeExpiration::remember((string) $itemKey, $this->group, $seconds);
+				}
+			}
+
+			return !in_array(false, $saved, true);
 		}
 
 		$result = true;
@@ -104,15 +123,30 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 	 * Atomic on Redis / Memcached drop-ins.
 	 */
 	public function add($key, $value, $seconds): bool {
-		return (bool) wp_cache_add($this->itemKey($key), $value, $this->group, max(1, (int) $seconds));
+		$itemKey = $this->itemKey($key);
+		$seconds = max(1, (int) $seconds);
+
+		RuntimeExpiration::purge($itemKey, $this->group);
+
+		if (!wp_cache_add($itemKey, $value, $this->group, $seconds)) {
+			return false;
+		}
+
+		RuntimeExpiration::remember($itemKey, $this->group, $seconds);
+
+		return true;
 	}
 
 	public function increment($key, $value = 1): int|bool {
 		$itemKey = $this->itemKey($key);
-		$result  = wp_cache_incr($itemKey, (int) $value, $this->group);
+
+		RuntimeExpiration::purge($itemKey, $this->group);
+
+		$result = wp_cache_incr($itemKey, (int) $value, $this->group);
 
 		if ($result === false) {
 			if (wp_cache_add($itemKey, (int) $value, $this->group, 0)) {
+				RuntimeExpiration::forget($itemKey, $this->group);
 				return (int) $value;
 			}
 
@@ -127,12 +161,16 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 	}
 
 	public function forever($key, $value): bool {
-		return (bool) wp_cache_set($this->itemKey($key), $value, $this->group, 0);
+		$itemKey = $this->itemKey($key);
+
+		RuntimeExpiration::forget($itemKey, $this->group);
+
+		return (bool) wp_cache_set($itemKey, $value, $this->group, 0);
 	}
 
 	public function touch($key, $seconds): bool {
 		$found = false;
-		$value = wp_cache_get($this->itemKey($key), $this->group, false, $found);
+		$value = RuntimeExpiration::get($this->itemKey($key), $this->group, $found);
 
 		if (!$found) {
 			return false;
@@ -142,7 +180,11 @@ class ObjectCacheStore extends TaggableStore implements LockProvider {
 	}
 
 	public function forget($key): bool {
-		return (bool) wp_cache_delete($this->itemKey($key), $this->group);
+		$itemKey = $this->itemKey($key);
+
+		RuntimeExpiration::forget($itemKey, $this->group);
+
+		return (bool) wp_cache_delete($itemKey, $this->group);
 	}
 
 	public function flush(): bool {

@@ -97,6 +97,9 @@ class WordPressDrivers {
 					$options['securityKey'] ??= CachePrefix::base($prefix);
 				}
 
+				// phpfastcache giữ item trong bộ nhớ và không kiểm tra lại TTL, nên tiến trình chạy lâu đọc phải giá trị cũ.
+				$options['useStaticItemCaching'] ??= false;
+
 				$class   = '\\Phpfastcache\\Drivers\\' . ucfirst($driver) . '\\Config';
 				$class   = class_exists($class) ? $class : \Phpfastcache\Config\ConfigurationOption::class;
 				$options = new $class($options);

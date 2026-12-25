@@ -159,7 +159,15 @@ class MakeBlockCommand extends Command {
 		 * Build.
 		 * ---
 		 */
-		exec('npm run blocks-build');
+		exec('npm run blocks-build 2>&1', $output, $exitCode);
+
+		if ($exitCode !== 0) {
+			$this->line(implode(PHP_EOL, $output));
+			$this->error('The files of block "' . $name . '" were created, but the build failed.');
+			$this->warn('Run "npm install", then "npm run blocks-build". You do not need to run make:block again.');
+
+			return 1;
+		}
 
 		// Done.
 		$this->info("Created new block: {$name}");

@@ -3,6 +3,7 @@
 namespace WPSPCORE\App\Cache\Locks;
 
 use Illuminate\Cache\Lock;
+use WPSPCORE\App\Cache\RuntimeExpiration;
 
 /**
  * Lock on the WordPress object cache (wp_cache_add is atomic on Redis / Memcached drop-ins,
@@ -20,7 +21,17 @@ class ObjectCacheLock extends Lock {
 	}
 
 	public function acquire(): bool {
-		return (bool) wp_cache_add($this->name, $this->owner, $this->group, max(0, $this->seconds));
+		$seconds = max(0, (int) $this->seconds);
+
+		RuntimeExpiration::purge($this->name, $this->group);
+
+		if (!wp_cache_add($this->name, $this->owner, $this->group, $seconds)) {
+			return false;
+		}
+
+		RuntimeExpiration::remember($this->name, $this->group, $seconds);
+
+		return true;
 	}
 
 	public function release(): bool {
@@ -28,16 +39,19 @@ class ObjectCacheLock extends Lock {
 			return false;
 		}
 
+		RuntimeExpiration::forget($this->name, $this->group);
+
 		return (bool) wp_cache_delete($this->name, $this->group);
 	}
 
 	public function forceRelease(): void {
+		RuntimeExpiration::forget($this->name, $this->group);
 		wp_cache_delete($this->name, $this->group);
 	}
 
 	protected function getCurrentOwner(): ?string {
 		$found = false;
-		$owner = wp_cache_get($this->name, $this->group, false, $found);
+		$owner = RuntimeExpiration::get($this->name, $this->group, $found);
 
 		return ($found && $owner !== false) ? (string) $owner : null;
 	}

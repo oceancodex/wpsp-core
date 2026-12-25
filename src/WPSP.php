@@ -756,7 +756,8 @@ abstract class WPSP extends BaseInstances {
 
 	/**
 	 * User resolver dùng chung cho Gate và Request:
-	 *   1. User của guard Laravel (khi session đã start).
+	 *   1. User của guard Laravel: khi session đã start, khi guard đã có sẵn user (Auth::setUser(), onceUsingId()...
+	 *      trong job / console), hoặc khi guard không dùng session (token, sanctum...).
 	 *   2. Fallback: user WordPress đang đăng nhập (wp_get_current_user).
 	 *
 	 * Auth::user() / Auth::check() KHÔNG bị ảnh hưởng.
@@ -772,10 +773,15 @@ abstract class WPSP extends BaseInstances {
 					return $auth->guard($name)->user();
 				}
 
-				if ($app->bound('session.store') && $app['session.store']->isStarted()) {
-					if ($user = $auth->guard($guard)->user()) {
-						return $user;
-					}
+				$instance = $auth->guard($name);
+
+				// Session chưa start thì không gọi user() của SessionGuard: chưa có dữ liệu session để đọc.
+				$canResolve = !($instance instanceof \Illuminate\Auth\SessionGuard)
+					|| $instance->hasUser()
+					|| ($app->bound('session.store') && $app['session.store']->isStarted());
+
+				if ($canResolve && ($user = $instance->user())) {
+					return $user;
 				}
 
 				// Chỉ fallback cho guard mặc định, không fallback khi gọi guard cụ thể như 'api'.
