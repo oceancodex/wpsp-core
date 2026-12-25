@@ -1067,18 +1067,22 @@ class Funcs extends BaseInstances {
 
 	public function _trans($string, $replaces = [], $forceWordPress = false) {
 		// Nếu $replaces được truyền vào là true (để tương thích ngược với cách gọi cũ)
-		if ($forceWordPress || is_bool($replaces)) {
+		if (is_bool($replaces)) {
 			$forceWordPress = true;
 			$replaces       = [];
 		}
+		$replaces ??= [];
 
 		try {
 			// Nếu bắt buộc dùng WordPress hoặc không tồn tại Laravel Translator
 			if ($forceWordPress || !class_exists('Illuminate\Translation\Translator')) {
+				$translated = __($string, $this->_getTextDomain());
 				foreach ($replaces as $find => $replace) {
-					$string = str_replace($find, $replace, $string);
+					// "Chào :name" + ['name' => ...] như Laravel; không có ":" thì thay đúng chuỗi truyền vào.
+					$search = str_contains($translated, ':' . $find) ? ':' . $find : $find;
+					$translated = str_replace($search, (string)$replace, $translated);
 				}
-				return __($string, $this->_getTextDomain());
+				return $translated;
 			}
 
 			/** @var \Illuminate\Translation\Translator $translation */
