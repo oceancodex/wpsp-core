@@ -40,8 +40,12 @@ class SeedCommand extends Command {
 		$rootNamespace = $this->funcs->_getRootNamespace();
 
 		// Nếu chưa có root prefix, tự thêm
-		if (strpos($class, $rootNamespace) !== 0) {
-			$class = "\\{$rootNamespace}\\{$class}";
+		$class = ltrim($class, '\\');
+
+		if (!str_starts_with($class, $rootNamespace . '\\')) {
+			$class = str_contains($class, '\\')
+				? "{$rootNamespace}\\{$class}"
+				: "{$rootNamespace}\\Database\\Seeders\\{$class}";
 		}
 
 		return $this->laravel->make($class)

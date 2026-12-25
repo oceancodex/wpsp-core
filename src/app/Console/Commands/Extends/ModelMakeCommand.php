@@ -25,6 +25,12 @@ class ModelMakeCommand extends \Illuminate\Foundation\Console\ModelMakeCommand {
 		$this->funcs = $this->laravel->make('funcs');
 	}
 
+	protected function buildFactoryReplacements() {
+		$root = $this->funcs->_getRootNamespace();
+
+		return str_replace('<\Database\Factories\\', "<\\{$root}\\Database\\Factories\\", parent::buildFactoryReplacements());
+	}
+
 	/**
 	 * Get the stub file for the generator.
 	 *

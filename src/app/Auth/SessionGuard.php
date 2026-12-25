@@ -15,7 +15,7 @@ class SessionGuard extends \Illuminate\Auth\SessionGuard {
 	/**
 	 * Create a new authentication guard.
 	 */
-	public function __construct($name, $provider, $session, $request = null, $timebox = null, $rehashOnLogin = true, $timeboxDuration = 200000, $funcs = null) {
+	public function __construct($name, $provider, $session, $request = null, $timebox = null, $rehashOnLogin = true, $timeboxDuration = 200000, $funcs = null, $hashKey = null) {
 		parent::__construct(
 			$name,
 			$provider,
@@ -23,7 +23,8 @@ class SessionGuard extends \Illuminate\Auth\SessionGuard {
 			$request,
 			$timebox,
 			$rehashOnLogin,
-			$timeboxDuration
+			$timeboxDuration,
+			$hashKey
 		);
 
 		$this->funcs = $funcs;

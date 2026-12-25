@@ -10,6 +10,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\ServiceProvider;
 use WPSPCORE\App\Auth\WordPressGuard;
 use WPSPCORE\App\Cache\WordPressDrivers;
+use WPSPCORE\App\Database\FactoryResolver;
 use WPSPCORE\App\View\PhpEngine;
 
 class AppServiceProvider extends ServiceProvider {
@@ -41,8 +42,11 @@ class AppServiceProvider extends ServiceProvider {
 	 * Bootstrap any application services.
 	 */
 	public function boot() {
+		FactoryResolver::register();
+
 		// Plugin có thể thay "view" bằng engine khác (vd: BladeOne).
-		if ($this->app['view'] instanceof \Illuminate\View\Factory) {
+		// Chỉ khi bật debug: các component còn lại của trang lỗi do Laravel đăng ký, và chỉ có lúc đó.
+		if ($this->app->hasDebugModeEnabled() && $this->app['view'] instanceof \Illuminate\View\Factory) {
 			$this->app['view']->prependNamespace(
 				'laravel-exceptions-renderer',
 				__DIR__.'/../../resources/views/exceptions/renderer'

@@ -157,6 +157,11 @@ class Funcs extends BaseInstances {
 	/**
 	 * @return \Illuminate\Foundation\Application|\Illuminate\Container\Container|mixed
 	 */
+	/** Chạy callback trong đúng ngữ cảnh của plugin này. Xem WPSP::withContext(). */
+	public function _withContext(callable $callback) {
+		return $this->_getWPSP()->withContext($callback);
+	}
+
 	public function _getApplication($abstract = null, $parameters = []) {
 		try {
 			$app = $this->_getWPSP()->getApplication();

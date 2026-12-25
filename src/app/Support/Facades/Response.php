@@ -21,7 +21,7 @@ abstract class Response extends BaseInstances {
 	}
 
 	public function setFacade() {
-		$this->facade = $this->funcs->_getApplication('response');
+		$this->facade = $this->funcs->_getApplication(\Illuminate\Contracts\Routing\ResponseFactory::class);
 	}
 
 	/*

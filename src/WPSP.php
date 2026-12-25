@@ -22,6 +22,8 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Exceptions\Renderer\Listener as ExceptionRendererListener;
 use Illuminate\Process\Factory as ProcessFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
@@ -266,6 +268,9 @@ abstract class WPSP extends BaseInstances {
 	 */
 
 	public function handleRequest() {
+		// Lồng 2 lớp để chạy sau mọi shutdown function khác (kể cả hook shutdown của WordPress).
+		register_shutdown_function(fn() => register_shutdown_function([$this, 'terminateRequest']));
+
 		$this->beforeHandleRequest();
 
 		$this->startSession();
@@ -298,6 +303,71 @@ abstract class WPSP extends BaseInstances {
 	}
 
 	public function beforeHandleRequest() {}
+
+	/**
+	 * Bước terminate() của Laravel: chạy defer(), dispatchAfterResponse(), app()->terminating()...
+	 * WPSP không đi qua HTTP Kernel nên phải tự gọi ở cuối request.
+	 */
+	public function terminateRequest() {
+		if (function_exists('fastcgi_finish_request')) {
+			fastcgi_finish_request(); // Trả trang trước, làm việc nền sau.
+		}
+
+		$this->withContext(function() {
+			$app = $this->application;
+
+			$steps = [
+				fn() => $app['events']->dispatch(new \Illuminate\Foundation\Events\Terminating),
+				fn() => $app->make(\Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class)
+					->terminate($this->request, new \Illuminate\Http\Response('', http_response_code() ?: 200)),
+				fn() => $app->terminate(),
+			];
+
+			foreach ($steps as $step) {
+				try {
+					$step();
+				}
+				catch (\Throwable $e) {
+					report($e);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Chạy callback trong đúng ngữ cảnh của plugin này rồi trả lại ngữ cảnh cũ.
+	 * Dùng cho code nằm ngoài route (add_action viết tay...) khi có nhiều plugin WPSP cùng chạy:
+	 * config(), app(), Facade, Job::dispatch(), Observer.
+	 */
+	public function withContext(callable $callback) {
+		$previous = [Container::getInstance(), Facade::getFacadeApplication(), Model::getConnectionResolver(), Model::getEventDispatcher()];
+		$this->useContext($this->application, $this->application, $this->application['db'], $this->application['events']);
+
+		try {
+			$result = $callback();
+
+			// Job::dispatch() chỉ thật sự đẩy job khi object bị huỷ: huỷ ngay khi còn đúng ngữ cảnh.
+			if ($result instanceof \Illuminate\Foundation\Bus\PendingDispatch) {
+				$result = null;
+			}
+
+			return $result;
+		}
+		finally {
+			$this->useContext(...$previous);
+		}
+	}
+
+	private function useContext($container, $facadeApp, $resolver, $events): void {
+		if (Facade::getFacadeApplication() !== $facadeApp) {
+			Facade::clearResolvedInstances();
+		}
+
+		Container::setInstance($container);
+		Facade::setFacadeApplication($facadeApp);
+		$resolver ? Model::setConnectionResolver($resolver) : Model::unsetConnectionResolver();
+		$events ? Model::setEventDispatcher($events) : Model::unsetEventDispatcher();
+	}
 
 	public function startSession() {
 		if ($this->funcs->_isWPInternalRequest()) {
@@ -653,13 +723,19 @@ abstract class WPSP extends BaseInstances {
 					$app['session.store'],
 					$app['request'],
 					$app->make(Timebox::class),
-					true,
-					200000,
-					$app['funcs']
+					$app['config']->get('hashing.rehash_on_login', true),
+					$app['config']->get('auth.timebox_duration', 200000),
+					$app['funcs'],
+					$app['config']->get('app.key')
 				);
 
 				$guard->setCookieJar($app['cookie']);
-				$guard->setRequest($app['request']);
+				$guard->setDispatcher($app['events']);
+				$guard->setRequest($app->refresh('request', $guard, 'setRequest'));
+
+				if (isset($config['remember'])) {
+					$guard->setRememberDuration($config['remember']);
+				}
 
 				return $guard;
 			});

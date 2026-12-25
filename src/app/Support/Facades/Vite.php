@@ -21,7 +21,7 @@ abstract class Vite extends BaseInstances {
 	}
 
 	public function setFacade() {
-		$this->facade = $this->funcs->_getApplication('vite');
+		$this->facade = $this->funcs->_getApplication(IlluminateVite::class);
 	}
 
 	/*
