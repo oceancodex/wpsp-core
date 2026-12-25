@@ -5,16 +5,19 @@ namespace WPSPCORE;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables;
 use Illuminate\Foundation\Bootstrap\RegisterFacades;
 use Illuminate\Foundation\Bootstrap\RegisterProviders;
+use Illuminate\Foundation\Bootstrap\SetRequestForConsole;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Exceptions\Renderer\Listener as ExceptionRendererListener;
@@ -154,15 +157,26 @@ abstract class WPSP extends BaseInstances {
 	 */
 
 	public function bootstrap() {
-		(new LoadEnvironmentVariables)->bootstrap($this->application);
-		(new LoadConfiguration)->bootstrap($this->application);
-		(new RegisterFacades)->bootstrap($this->application);
-		(new RegisterProviders)->bootstrap($this->application);
+		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
+		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).
+		$this->application->bootstrapWith([
+			LoadEnvironmentVariables::class,
+			LoadConfiguration::class,
+			RegisterFacades::class,
+			RegisterProviders::class,
+		]);
 	}
 
-	// Alias giữ lại để không phá vỡ code cũ gọi bootstrapConsole().
 	public function bootstrapConsole() {
 		$this->bootstrap();
+
+		// Hai bước chỉ cần cho console, chạy đúng lúc Kernel được tạo.
+		$this->application->afterResolving(ConsoleKernel::class, function($kernel, $app) {
+			$app->bootstrapWith([
+				HandleExceptions::class,
+				SetRequestForConsole::class,
+			]);
+		});
 	}
 
 	/**

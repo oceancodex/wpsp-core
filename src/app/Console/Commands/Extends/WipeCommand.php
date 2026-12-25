@@ -57,6 +57,8 @@ class WipeCommand extends Command {
 			->pluck('name')
 			->all();
 
+		$tables = $this->rejectTablesOfOtherPlugins($tables, $prefix);
+
 		$schema->disableForeignKeyConstraints();
 
 		foreach ($tables as $table) {
@@ -68,6 +70,35 @@ class WipeCommand extends Command {
 		}
 
 		$schema->enableForeignKeyConstraints();
+	}
+
+	/**
+	 * Bỏ qua bảng của plugin khác có tiền tố dài hơn, vd: wp_wpsp_ và wp_wpsp_zb_.
+	 * Nhận biết plugin khác qua bảng "{tiền tố}migrations" của nó.
+	 */
+	protected function rejectTablesOfOtherPlugins(array $tables, string $prefix): array {
+		$migrations    = config('database.migrations.table', 'migrations');
+		$otherPrefixes = [];
+
+		foreach ($tables as $table) {
+			if (str_ends_with($table, '_' . $migrations)) {
+				$other = substr($table, 0, -strlen($migrations));
+
+				if (strlen($other) > strlen($prefix)) {
+					$otherPrefixes[] = $other;
+				}
+			}
+		}
+
+		return array_values(array_filter($tables, function($table) use ($otherPrefixes) {
+			foreach ($otherPrefixes as $other) {
+				if (str_starts_with($table, $other)) {
+					return false;
+				}
+			}
+
+			return true;
+		}));
 	}
 
 }

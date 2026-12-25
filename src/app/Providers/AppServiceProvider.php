@@ -30,6 +30,11 @@ class AppServiceProvider extends ServiceProvider {
 
 		// View PHP thuần có $this->extends(), section(), yield()...
 		$this->callAfterResolving('view.engine.resolver', fn($resolver) => $resolver->register('php', fn() => new PhpEngine()));
+
+		// __() của WordPress che __() của Laravel: chuyển lời gọi trong Blade sang Translation::get().
+		$this->callAfterResolving('blade.compiler', fn($blade) => $blade->prepareStringsForCompilationUsing(
+			fn($value) => preg_replace('/(?<![\w\\\\>:$])__\s*\(/', '\\WPSPCORE\\App\\View\\Translation::get(', $value)
+		));
 	}
 
 	/**
