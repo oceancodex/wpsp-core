@@ -5,11 +5,12 @@ namespace WPSPCORE\App\Console\Commands\Extends;
 use Illuminate\Database\Console\WipeCommand as Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
+use WPSPCORE\App\Console\Commands\Extends\Concerns\PluginTablesTrait;
 use WPSPCORE\App\Console\Traits\CommandsTrait;
 
 class WipeCommand extends Command {
 
-	use CommandsTrait;
+	use CommandsTrait, PluginTablesTrait;
 
 //	protected $name        = 'db:wipe';
 	protected $description = 'Drop all tables with a specific prefix from the database. [WPSP]';
@@ -35,29 +36,8 @@ class WipeCommand extends Command {
 		$schema     = $connection->getSchemaBuilder();
 		$prefix     = $connection->getTablePrefix();
 
-		// 1. Lấy chính xác tên database hiện tại từ config connection
-		$currentDatabaseName = $connection->getDatabaseName();
-
-		// 2. Lấy danh sách bảng và lọc nghiêm ngặt theo database hiện tại + prefix
-		$tables = collect($schema->getTables())
-			->filter(function($table) use ($currentDatabaseName, $prefix) {
-				// Một số driver trả về object chứa thông tin 'schema' hoặc 'database'
-				// Ta kiểm tra nếu có trường 'schema'/'database' thì phải khớp với database hiện tại
-				$belongsToCurrentDb = true;
-
-				if (isset($table['schema']) && $table['schema'] !== $currentDatabaseName) {
-					$belongsToCurrentDb = false;
-				}
-				elseif (isset($table['database']) && $table['database'] !== $currentDatabaseName) {
-					$belongsToCurrentDb = false;
-				}
-
-				return $belongsToCurrentDb && str_starts_with($table['name'], $prefix);
-			})
-			->pluck('name')
-			->all();
-
-		$tables = $this->rejectTablesOfOtherPlugins($tables, $prefix);
+		// Chỉ lấy bảng của plugin này trong database hiện tại.
+		$tables = $this->getPluginTables($connection);
 
 		$schema->disableForeignKeyConstraints();
 
@@ -70,35 +50,6 @@ class WipeCommand extends Command {
 		}
 
 		$schema->enableForeignKeyConstraints();
-	}
-
-	/**
-	 * Bỏ qua bảng của plugin khác có tiền tố dài hơn, vd: wp_wpsp_ và wp_wpsp_zb_.
-	 * Nhận biết plugin khác qua bảng "{tiền tố}migrations" của nó.
-	 */
-	protected function rejectTablesOfOtherPlugins(array $tables, string $prefix): array {
-		$migrations    = config('database.migrations.table', 'migrations');
-		$otherPrefixes = [];
-
-		foreach ($tables as $table) {
-			if (str_ends_with($table, '_' . $migrations)) {
-				$other = substr($table, 0, -strlen($migrations));
-
-				if (strlen($other) > strlen($prefix)) {
-					$otherPrefixes[] = $other;
-				}
-			}
-		}
-
-		return array_values(array_filter($tables, function($table) use ($otherPrefixes) {
-			foreach ($otherPrefixes as $other) {
-				if (str_starts_with($table, $other)) {
-					return false;
-				}
-			}
-
-			return true;
-		}));
 	}
 
 }
