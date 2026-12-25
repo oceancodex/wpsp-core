@@ -40,7 +40,7 @@ class MakeNavMenuCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the navigation menu. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -55,7 +55,7 @@ class MakeNavMenuCommand extends Command {
 
 		if (File::exists($path)) {
 			$this->error('Navigation menu: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -77,7 +77,7 @@ class MakeNavMenuCommand extends Command {
 		// Done.
 		$this->info('Created new navigation menu: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

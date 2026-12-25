@@ -44,7 +44,7 @@ class MakeRewriteFrontPageCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($path)) {
 				$this->error('Missing path for the rewrite front page. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -70,7 +70,7 @@ class MakeRewriteFrontPageCommand extends Command {
 
 		if (File::exists($classPath) || File::exists($viewPath)) {
 			$this->error('Rewrite front page: "' . $path . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -144,7 +144,7 @@ class MakeRewriteFrontPageCommand extends Command {
 		// Done.
 		$this->info('Created new rewrite front page: "' . $path . '"');
 
-		exit;
+		return 0;
 	}
 
 }

@@ -41,7 +41,7 @@ class MakeDashboardWidgetCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($widget_id)) {
 				$this->error('Missing id for the dashboard widget. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -61,7 +61,7 @@ class MakeDashboardWidgetCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Widget: "' . $widget_id . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -133,7 +133,7 @@ class MakeDashboardWidgetCommand extends Command {
 		// Done.
 		$this->info('Created new dashboard widget: "' . $widget_id . '"');
 
-		exit;
+		return 0;
 	}
 
 }

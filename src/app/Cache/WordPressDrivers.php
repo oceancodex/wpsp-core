@@ -5,6 +5,7 @@ namespace WPSPCORE\App\Cache;
 use Illuminate\Cache\CacheManager;
 use WPSPCORE\App\Cache\Stores\ObjectCacheStore;
 use WPSPCORE\App\Cache\Stores\PhpFastCacheStore;
+use WPSPCORE\App\Cache\Stores\RedisStore;
 use WPSPCORE\App\Cache\Stores\TransientStore;
 
 /**
@@ -33,6 +34,20 @@ class WordPressDrivers {
 			new ObjectCacheStore(WordPressDrivers::prefix($app, $config), $config['group'] ?? null, $config['lock_group'] ?? null),
 			$config
 		));
+
+		// Thay driver redis của Laravel: xóa cache chỉ xóa key của plugin này. $this là CacheManager.
+		$cache->extend('redis', function($app, $config) {
+			$connection = $config['connection'] ?? 'default';
+
+			$store = new RedisStore(
+				$app['redis'],
+				$this->getPrefix($config),
+				$connection,
+				method_exists($this, 'getSerializableClasses') ? $this->getSerializableClasses($config) : null
+			);
+
+			return $this->repository($store->setLockConnection($config['lock_connection'] ?? $connection), $config);
+		});
 
 		$cache->extend('phpfastcache', fn($app, $config) => $cache->repository(
 			WordPressDrivers::phpFastCacheStore(WordPressDrivers::prefix($app, $config), $config),

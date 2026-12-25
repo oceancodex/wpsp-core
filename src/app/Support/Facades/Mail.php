@@ -2,13 +2,16 @@
 
 namespace WPSPCORE\App\Support\Facades;
 
-use Illuminate\Mail\MailManager as IlluminateMail;
+use Illuminate\Contracts\Mail\Factory as IlluminateMail;
+use WPSPCORE\App\Support\Facades\Concerns\ForwardsToLaravel;
 use WPSPCORE\BaseInstances;
 
 /**
  * @mixin \Illuminate\Support\Facades\Mail
  */
 abstract class Mail extends BaseInstances {
+
+	use ForwardsToLaravel;
 
 	private ?IlluminateMail $facade;
 
@@ -22,25 +25,6 @@ abstract class Mail extends BaseInstances {
 
 	public function setFacade() {
 		$this->facade = $this->funcs->_getApplication('mail.manager');
-	}
-
-	/*
-	 *
-	 */
-
-	public function __call($method, $arguments) {
-		return static::__callStatic($method, $arguments);
-	}
-
-	public static function __callStatic($method, $arguments) {
-		$instance = static::wpspInstance();
-
-		$underlineMethod = '_' . $method;
-		if (method_exists($instance, $underlineMethod)) {
-			return $instance->$underlineMethod(...$arguments);
-		}
-
-		return $instance->getFacade()?->$method(...$arguments);
 	}
 
 }

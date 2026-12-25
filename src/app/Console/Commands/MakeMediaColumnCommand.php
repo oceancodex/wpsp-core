@@ -41,7 +41,7 @@ class MakeMediaColumnCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the media column. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -61,7 +61,7 @@ class MakeMediaColumnCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Media column: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -136,7 +136,7 @@ class MakeMediaColumnCommand extends Command {
 		// Done.
 		$this->info('Created new media column: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

@@ -3,12 +3,15 @@
 namespace WPSPCORE\App\Support\Facades;
 
 use Illuminate\Routing\UrlGenerator as IlluminateUrl;
+use WPSPCORE\App\Support\Facades\Concerns\ForwardsToLaravel;
 use WPSPCORE\BaseInstances;
 
 /**
  * @mixin \Illuminate\Support\Facades\URL
  */
 abstract class URL extends BaseInstances {
+
+	use ForwardsToLaravel;
 
 	private ?IlluminateUrl $facade;
 
@@ -22,25 +25,6 @@ abstract class URL extends BaseInstances {
 
 	public function setFacade() {
 		$this->facade = $this->funcs->_getApplication('url');
-	}
-
-	/*
-	 *
-	 */
-
-	public function __call($method, $arguments) {
-		return static::__callStatic($method, $arguments);
-	}
-
-	public static function __callStatic($method, $arguments) {
-		$instance = static::wpspInstance();
-
-		$underlineMethod = '_' . $method;
-		if (method_exists($instance, $underlineMethod)) {
-			return $instance->$underlineMethod(...$arguments);
-		}
-
-		return $instance->getFacade()?->$method(...$arguments);
 	}
 
 }

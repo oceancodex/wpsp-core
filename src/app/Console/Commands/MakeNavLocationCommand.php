@@ -40,7 +40,7 @@ class MakeNavLocationCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($location)) {
 				$this->error('Missing location for the navigation menu location. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -55,7 +55,7 @@ class MakeNavLocationCommand extends Command {
 
 		if (File::exists($path)) {
 			$this->error('Navigation menu location: "' . $location . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -109,7 +109,7 @@ class MakeNavLocationCommand extends Command {
 		// Done.
 		$this->info('Created new navigation menu location: "' . $location . '"');
 
-		exit;
+		return 0;
 	}
 
 }

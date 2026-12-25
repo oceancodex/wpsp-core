@@ -37,7 +37,7 @@ class MakeActionCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($action)) {
 				$this->error('Missing action hook. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -74,7 +74,7 @@ class MakeActionCommand extends Command {
 		// Done.
 		$this->info("Created new action hook: {$action}");
 
-		exit;
+		return 0;
 	}
 
 }

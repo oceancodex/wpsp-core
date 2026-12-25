@@ -37,7 +37,7 @@ class MakeFilterCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($filter)) {
 				$this->error('Missing filter hook. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -74,7 +74,7 @@ class MakeFilterCommand extends Command {
 		// Done.
 		$this->info("Created new filter hook: {$filter}");
 
-		exit;
+		return 0;
 	}
 
 }

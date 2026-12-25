@@ -42,7 +42,7 @@ class MakeFrontPageCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($path)) {
 				$this->error('Missing path for the front page. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy hỏi tiếp.
@@ -67,7 +67,7 @@ class MakeFrontPageCommand extends Command {
 
 		if (File::exists($classPath) || File::exists($viewPath)) {
 			$this->error('Front page: "' . $path . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -138,7 +138,7 @@ class MakeFrontPageCommand extends Command {
 		// Done.
 		$this->info('Created new front page: "' . $path . '"');
 
-		exit;
+		return 0;
 	}
 
 }

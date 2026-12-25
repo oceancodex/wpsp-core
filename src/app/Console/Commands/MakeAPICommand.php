@@ -41,7 +41,7 @@ class MakeAPICommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($path)) {
 				$this->error('Missing path for the API endpoint. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -105,7 +105,7 @@ class MakeAPICommand extends Command {
 		// Done.
 		$this->info("Created new API endpoint: {$path}");
 
-		exit;
+		return 0;
 	}
 
 }

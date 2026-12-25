@@ -34,7 +34,7 @@ class MakeAjaxCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($action)) {
 				$this->error('Missing action name for the ajax. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -85,7 +85,7 @@ class MakeAjaxCommand extends Command {
 		// Done.
 		$this->info("Created new Ajax action: {$action}");
 
-		exit;
+		return 0;
 	}
 
 }

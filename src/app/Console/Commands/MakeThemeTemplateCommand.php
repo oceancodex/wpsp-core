@@ -41,7 +41,7 @@ class MakeThemeTemplateCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for theme template. Please try again.');
-				exit;
+				return 1;
 			}
 
 			$postType = $this->ask('Please enter the post type for theme template', 'page');
@@ -60,7 +60,7 @@ class MakeThemeTemplateCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Template: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -129,7 +129,7 @@ class MakeThemeTemplateCommand extends Command {
 		// Done.
 		$this->info('Created new theme template: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

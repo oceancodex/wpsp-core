@@ -40,7 +40,7 @@ class MakeTaxonomyCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the taxonomy. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -52,7 +52,7 @@ class MakeTaxonomyCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Taxonomy: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -106,7 +106,7 @@ class MakeTaxonomyCommand extends Command {
 		// Done.
 		$this->info('Created new taxonomy: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

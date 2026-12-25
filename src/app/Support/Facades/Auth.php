@@ -3,6 +3,7 @@
 namespace WPSPCORE\App\Support\Facades;
 
 use Illuminate\Auth\AuthManager as IlluminateAuth;
+use WPSPCORE\App\Support\Facades\Concerns\ForwardsToLaravel;
 use WPSPCORE\BaseInstances;
 
 /**
@@ -12,6 +13,8 @@ use WPSPCORE\BaseInstances;
  * @mixin \Illuminate\Support\Facades\Auth
  */
 abstract class Auth extends BaseInstances {
+
+	use ForwardsToLaravel;
 
 	public ?IlluminateAuth $facade;
 
@@ -106,25 +109,6 @@ abstract class Auth extends BaseInstances {
 		$db->table('sessions')
 			->where('user_id', $userId)
 			->delete();
-	}
-
-	/*
-	 *
-	 */
-
-	public function __call($method, $arguments) {
-		return static::__callStatic($method, $arguments);
-	}
-
-	public static function __callStatic($method, $arguments) {
-		$instance = static::wpspInstance();
-
-		$underlineMethod = '_' . $method;
-		if (method_exists($instance, $underlineMethod)) {
-			return $instance->$underlineMethod(...$arguments);
-		}
-
-		return $instance->getFacade()?->$method(...$arguments);
 	}
 
 }

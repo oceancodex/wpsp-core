@@ -42,7 +42,7 @@ class MakeAdminBarMenuCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the admin bar menu. Please try again.');
-				exit;
+				return 1;
 			}
 
 			$parent = $this->ask('Please enter the name of the parent admin bar menu (optional)');
@@ -60,7 +60,7 @@ class MakeAdminBarMenuCommand extends Command {
 
 		if (File::exists($classPath) || File::exists($classPath)) {
 			$this->error('Admin bar menu: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -104,7 +104,7 @@ class MakeAdminBarMenuCommand extends Command {
 		// Done.
 		$this->info('Created new admin bar menu: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

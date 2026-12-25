@@ -41,7 +41,7 @@ class MakeCustomizeCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the customize. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -62,7 +62,7 @@ class MakeCustomizeCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Customize: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -143,7 +143,7 @@ class MakeCustomizeCommand extends Command {
 		// Done.
 		$this->info('Created new customize: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

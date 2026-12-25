@@ -112,6 +112,17 @@ abstract class WPSP extends BaseInstances {
 	 * Getters
 	 */
 
+	/**
+	 * Gắn một app có sẵn vào plugin mà không khởi động lại WPSP.
+	 * Dùng cho PHPUnit: Funcs::app(), facade và model của plugin sẽ chạy trên app của test.
+	 */
+	public function useApplication($application) {
+		$this->application = $application;
+		$application->instance('funcs', $this->funcs);
+
+		return $this;
+	}
+
 	public function getApplication($abstract = null, $parameters = []) {
 		return $abstract
 			? $this->application->make($abstract, $parameters)
@@ -196,7 +207,8 @@ abstract class WPSP extends BaseInstances {
 
 		$this->application->singleton('files', fn() => new Filesystem());
 
-		$this->application->singleton('process', fn($app) => $app->make(ProcessFactory::class));
+		$this->application->singleton(ProcessFactory::class);
+		$this->application->alias(ProcessFactory::class, 'process');
 
 		$this->application->singleton('filesystem', fn($app) => new FilesystemManager($app));
 		$this->application->alias('filesystem', 'storage');

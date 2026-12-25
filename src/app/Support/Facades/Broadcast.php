@@ -3,12 +3,15 @@
 namespace WPSPCORE\App\Support\Facades;
 
 use Illuminate\Contracts\Broadcasting\Factory as IlluminateBroadcast;
+use WPSPCORE\App\Support\Facades\Concerns\ForwardsToLaravel;
 use WPSPCORE\BaseInstances;
 
 /**
  * @mixin \Illuminate\Support\Facades\Broadcast
  */
 abstract class Broadcast extends BaseInstances {
+
+	use ForwardsToLaravel;
 
 	private ?IlluminateBroadcast $facade;
 
@@ -22,25 +25,6 @@ abstract class Broadcast extends BaseInstances {
 
 	public function setFacade() {
 		$this->facade = $this->funcs->_getApplication(IlluminateBroadcast::class);
-	}
-
-	/*
-	 *
-	 */
-
-	public function __call($method, $arguments) {
-		return static::__callStatic($method, $arguments);
-	}
-
-	public static function __callStatic($method, $arguments) {
-		$instance = static::wpspInstance();
-
-		$underlineMethod = '_' . $method;
-		if (method_exists($instance, $underlineMethod)) {
-			return $instance->$underlineMethod(...$arguments);
-		}
-
-		return $instance->getFacade()?->$method(...$arguments);
 	}
 
 }

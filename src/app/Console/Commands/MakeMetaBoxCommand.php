@@ -41,7 +41,7 @@ class MakeMetaBoxCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($id)) {
 				$this->error('Missing ID for the meta box. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -61,7 +61,7 @@ class MakeMetaBoxCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Meta box: "' . $id . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -132,7 +132,7 @@ class MakeMetaBoxCommand extends Command {
 		// Done.
 		$this->info('Created new meta box: "' . $id . '"');
 
-		exit;
+		return 0;
 	}
 
 }

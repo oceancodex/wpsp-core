@@ -41,7 +41,7 @@ class MakePostTypeColumnCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the post type column. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -61,7 +61,7 @@ class MakePostTypeColumnCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Post type column: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -132,7 +132,7 @@ class MakePostTypeColumnCommand extends Command {
 		// Done.
 		$this->info('Created new post type column: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

@@ -42,7 +42,7 @@ class MakeScheduleCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($hook)) {
 				$this->error('Missing hook for the schedule. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -69,7 +69,7 @@ class MakeScheduleCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Schedule: "' . $hook . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -123,7 +123,7 @@ class MakeScheduleCommand extends Command {
 		// Done.
 		$this->info('Created new schedule: "' . $hook . '"');
 
-		exit;
+		return 0;
 	}
 
 }

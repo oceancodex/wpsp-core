@@ -41,7 +41,7 @@ class MakeWidgetCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($id_base)) {
 				$this->error('Missing id base for the widget. Please try again.');
-				exit;
+				return 1;
 			}
 
 			// Nếu có câu trả lời, hãy tiếp tục hỏi.
@@ -62,7 +62,7 @@ class MakeWidgetCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Widget: "' . $id_base . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -144,7 +144,7 @@ class MakeWidgetCommand extends Command {
 		// Done.
 		$this->info('Created new widget: "' . $id_base . '"');
 
-		exit;
+		return 0;
 	}
 
 }

@@ -40,7 +40,7 @@ class MakeWPRoleCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the role. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -55,7 +55,7 @@ class MakeWPRoleCommand extends Command {
 
 		if (File::exists($path)) {
 			$this->error('Role: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -109,7 +109,7 @@ class MakeWPRoleCommand extends Command {
 		// Done.
 		$this->info('Created new WP role: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }

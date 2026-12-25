@@ -40,7 +40,7 @@ class MakePostTypeCommand extends Command {
 			// Nếu không có câu trả lời, hãy thoát.
 			if (empty($name)) {
 				$this->error('Missing name for the post type. Please try again.');
-				exit;
+				return 1;
 			}
 		}
 
@@ -55,7 +55,7 @@ class MakePostTypeCommand extends Command {
 
 		if (File::exists($classPath)) {
 			$this->error('Post type: "' . $name . '" already exists! Please try again.');
-			exit;
+			return 1;
 		}
 
 		/**
@@ -109,7 +109,7 @@ class MakePostTypeCommand extends Command {
 		// Done.
 		$this->info('Created new post type: "' . $name . '"');
 
-		exit;
+		return 0;
 	}
 
 }
