@@ -77,7 +77,8 @@ abstract class BaseFrontPage extends BaseInstances {
 		$fullPathEx = !str_ends_with($fullPathEx, $regexSuffix) ? $fullPathEx . $regexSuffix : $fullPathEx;
 
 		if ($path && $fullPath) {
-			$requestPath = $this->request->getRequestUri();
+			// WordPress nằm trong thư mục con: bỏ thư mục đó trước khi so với route, nếu không route luôn 404.
+			$requestPath = $this->funcs->_stripHomePath($this->request->getRequestUri());
 
 			// Access URL that match rewrite rule.
 			if (!is_admin()) {

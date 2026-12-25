@@ -121,6 +121,11 @@ abstract class OptionModel implements \ArrayAccess, \JsonSerializable {
 	 * Lưu trữ.
 	 */
 
+	/** Tên option chứa dữ liệu, dùng khi cần dọn dữ liệu của plugin (xem BaseDeactivation). */
+	public static function optionName(): string {
+		return static::$option;
+	}
+
 	public static function rows(): array {
 		return array_values(static::store()['rows']);
 	}

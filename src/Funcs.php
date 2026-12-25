@@ -753,6 +753,11 @@ class Funcs extends BaseInstances {
 			}
 		}
 
+		// $table_prefix là biến, không phải define(): đọc riêng để biết tiền tố bảng khi WordPress chưa được nạp.
+		if (preg_match('/^\s*\$table_prefix\s*=\s*([\'"])(\w*)\1\s*;/m', file_get_contents($file), $matches)) {
+			$defines['table_prefix'] = $matches[2];
+		}
+
 		return $defines;
 	}
 
@@ -1571,6 +1576,24 @@ class Funcs extends BaseInstances {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Bỏ thư mục cài WordPress ra khỏi đầu URL: "/blog/login?a=1" → "/login?a=1".
+	 *
+	 * Cần khi site nằm trong thư mục con (https://site.com/blog) hoặc là site con của multisite dạng thư mục:
+	 * REQUEST_URI có "/blog" ở đầu, còn route khai báo thì không, nên so khớp trực tiếp sẽ luôn trượt → 404.
+	 * Site nằm ở gốc tên miền: trả về nguyên vẹn.
+	 */
+	public function _stripHomePath(string $requestUri): string {
+		$home = function_exists('home_url') ? rtrim((string)parse_url(home_url(), PHP_URL_PATH), '/') : '';
+
+		// Phải hết đúng một đoạn đường dẫn: "/blog" không được cắt nhầm vào "/blog-moi/login".
+		if ($home === '' || !preg_match('#^' . preg_quote($home, '#') . '(?=$|[/?])#i', $requestUri)) {
+			return $requestUri;
+		}
+
+		return '/' . ltrim(substr($requestUri, strlen($home)), '/');
 	}
 
 	public function _formatBytes(int $bytes, int $precision = 2): string {

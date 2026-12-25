@@ -51,10 +51,15 @@ abstract class BaseAdminBarMenu extends BaseInstances {
 
 		if ($id) {
 			add_action('admin_bar_menu', function($wp_admin_bar) use ($id) {
+				// "/wp-admin/..." viết từ gốc tên miền: đổi qua admin_url() để vẫn đúng khi WordPress nằm trong thư mục con.
+				$href = is_string($this->href) && str_starts_with($this->href, '/wp-admin/')
+					? admin_url(substr($this->href, strlen('/wp-admin/')))
+					: $this->href;
+
 				$wp_admin_bar->add_node([
 					'id'     => $id,
 					'title'  => $this->title ?? $this->id,
-					'href'   => $this->href,
+					'href'   => $href,
 					'meta'   => $this->meta,
 					'parent' => $this->parent,
 				]);

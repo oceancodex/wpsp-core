@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
+use WPSPCORE\App\Support\SharedState;
 use WPSPCORE\App\View\Directives\adminpagemetaboxes;
 
 abstract class WPSP extends BaseInstances {
@@ -69,6 +70,9 @@ abstract class WPSP extends BaseInstances {
 
 		$this->application->boot();
 
+		// Ghi nhớ thiết lập phân trang của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
+		SharedState::remember($this->application);
+
 		if ($handleRequest) {
 			$this->handleRequest();
 		}
@@ -87,10 +91,16 @@ abstract class WPSP extends BaseInstances {
 
 		$this->application->boot();
 
+		// Ghi nhớ thiết lập phân trang của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
+		SharedState::remember($this->application);
+
 		return $this->application;
 	}
 
 	public function buildApplication($basePath): void {
+		// Không thừa hưởng thiết lập phân trang (vd: Paginator::useBootstrap()) của plugin WPSP nạp trước.
+		SharedState::booting();
+
 		// Plugin không bắt buộc có routes/original/.
 		$routes = fn($file) => is_file($path = $this->funcs->_getRoutesPath('/original/' . $file)) ? $path : null;
 
@@ -371,6 +381,9 @@ abstract class WPSP extends BaseInstances {
 	}
 
 	private function useContext($container, $facadeApp, $resolver, $events): void {
+		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator) sang plugin sắp chạy.
+		SharedState::switch(Facade::getFacadeApplication(), $facadeApp);
+
 		if (Facade::getFacadeApplication() !== $facadeApp) {
 			Facade::clearResolvedInstances();
 		}

@@ -18,6 +18,7 @@ use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Database\OptionModel;
 use WPSPCORE\App\Database\UserModel;
 use WPSPCORE\App\Http\Middleware\ThrottleRequests;
+use WPSPCORE\App\Support\SharedState;
 
 /**
  * RouteTrait — bản CORE.
@@ -2284,6 +2285,9 @@ trait RouteTrait {
 		if (!$container) {
 			return;
 		}
+
+		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator) sang plugin sắp chạy.
+		SharedState::switch(Facade::getFacadeApplication(), $container);
 
 		if (Facade::getFacadeApplication() !== $container) {
 			Facade::clearResolvedInstances();

@@ -117,9 +117,10 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 			);
 
 			/**
-			 * Lấy request path hiện tại
+			 * Lấy request path hiện tại.
+			 * WordPress nằm trong thư mục con: bỏ thư mục đó trước khi so với route, nếu không route luôn 404.
 			 */
-			$requestPath = $this->request->getRequestUri();
+			$requestPath = $this->funcs->_stripHomePath($this->request->getRequestUri());
 
 			/**
 			 * Nếu URL hiện tại không match regex → bỏ qua
