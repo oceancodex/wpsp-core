@@ -4,6 +4,12 @@ namespace WPSPCORE\App\WordPress\ListTables;
 
 use WPSPCORE\App\Traits\BaseInstancesTrait;
 
+// WordPress chỉ nạp sẵn WP_List_Table ở một số màn hình wp-admin. Nạp tại đây để bảng dùng được ở mọi nơi
+// (AJAX, REST, artisan) và để những package quét mọi lớp trong app/ không làm sập site.
+if (!class_exists('\WP_List_Table') && defined('ABSPATH')) {
+	require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
+}
+
 /**
  * @method bulk_edit_form()
  */

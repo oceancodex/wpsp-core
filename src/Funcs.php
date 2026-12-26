@@ -330,7 +330,11 @@ class Funcs extends BaseInstances {
 			if (!function_exists('plugin_dir_url')) {
 				require($this->_getSitePath() . '/wp-admin/includes/plugin.php');
 			}
-			return rtrim(plugin_dir_url($this->_getMainFilePath()), '/\\');
+			$url = rtrim(plugin_dir_url($this->_getMainFilePath()), '/\\');
+
+			// Trong artisan, cron, queue: is_ssl() luôn false nên WordPress trả về http://.
+			// Site chạy https thì phải giữ https, nếu không CSS/JS và link trong email sẽ sai giao thức.
+			return str_starts_with(home_url(), 'https://') ? set_url_scheme($url, 'https') : $url;
 		}
 		catch (\Exception $e) {
 			return null;

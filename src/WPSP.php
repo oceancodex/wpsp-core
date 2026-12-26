@@ -180,6 +180,10 @@ abstract class WPSP extends BaseInstances {
 	 */
 
 	public function bootstrap() {
+		// Laravel luôn có sẵn "request" trước khi đăng ký provider. Thiếu nó, package nào dùng tới "url"
+		// ngay trong register() (vd: nwidart/laravel-modules) sẽ làm sập cả site lẫn artisan.
+		$this->application->instance('request', $this->request);
+
 		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
 		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).
 		$this->application->bootstrapWith([

@@ -10,6 +10,8 @@ class ModelMakeCommand extends \Illuminate\Foundation\Console\ModelMakeCommand {
 
 	use CommandsTrait;
 
+	public const STUBS_PATH = __DIR__ . '/../../Stubs/Extends/MakeModelCommand/';
+
 //	protected $name        = 'db:wipe';
 	protected $description = 'Create a new Eloquent model class. [WPSP]';
 
@@ -37,15 +39,14 @@ class ModelMakeCommand extends \Illuminate\Foundation\Console\ModelMakeCommand {
 	 * @return string
 	 */
 	protected function getStub() {
-		if ($this->option('pivot')) {
-			return __DIR__ . '/../../Stubs/Extends/MakeModelCommand/model.pivot.stub';
-		}
+		$stub = match (true) {
+			(bool)$this->option('pivot')       => 'model.pivot.stub',
+			(bool)$this->option('morph-pivot') => 'model.morph-pivot.stub',
+			default                            => 'model.stub',
+		};
 
-		if ($this->option('morph-pivot')) {
-			return __DIR__ . '/../../Stubs/Extends/MakeModelCommand/model.morph-pivot.stub';
-		}
-
-		return __DIR__ . '/../../Stubs/Extends/MakeModelCommand/model.stub';
+		// Giống Laravel: ưu tiên stub tác giả đã tuỳ biến trong thư mục stubs/ (php artisan stub:publish).
+		return is_file($custom = $this->laravel->basePath('stubs/' . $stub)) ? $custom : static::STUBS_PATH . $stub;
 	}
 
 }

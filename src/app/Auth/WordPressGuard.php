@@ -2,7 +2,9 @@
 
 namespace WPSPCORE\App\Auth;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Auth\UserProvider;
 
 /**
  * Guard "wordpress": đăng nhập bằng tài khoản và cookie của WordPress, user() trả về \WP_User.
@@ -10,17 +12,56 @@ use Illuminate\Contracts\Auth\StatefulGuard;
  *     // config/auth.php
  *     'guards' => ['wordpress' => ['driver' => 'wordpress']],
  *
+ * Thêm 'provider' thì user() trả về model của provider đó thay vì \WP_User. Cần cho các package đòi kiểu
+ * Authenticatable / Authorizable (spatie/laravel-permission, Filament...), vì \WP_User không có các kiểu này:
+ *
+ *     'guards' => ['wordpress' => ['driver' => 'wordpress', 'provider' => 'wp_users']],
+ *
  *     Auth::guard('wordpress')->attempt(['login' => $nameOrEmail, 'password' => $password], $remember);
  */
 class WordPressGuard implements StatefulGuard {
 
 	protected ?\WP_Error $lastError = null;
 
+	/** Model của user hiện tại, chỉ dùng khi guard có provider. */
+	protected ?Authenticatable $model = null;
+
+	protected bool $resolving = false;
+
+	public function __construct(protected ?UserProvider $provider = null) {}
+
 	/*
 	 *
 	 */
 
-	public function user(): ?\WP_User {
+	public function user(): \WP_User|Authenticatable|null {
+		$user = $this->currentWPUser();
+
+		if (!$user || !$this->provider) {
+			return $user;
+		}
+
+		// WordPress có thể đổi user giữa chừng (wp_set_current_user, đăng nhập, đăng xuất) → chỉ dùng lại model khi còn đúng ID.
+		if (!$this->model || (int)$this->model->getAuthIdentifier() !== $user->ID) {
+			// retrieveById() chạy truy vấn; nơi theo dõi truy vấn (Telescope, Activitylog...) có thể hỏi lại user → lặp vô hạn.
+			if ($this->resolving) {
+				return null;
+			}
+
+			$this->resolving = true;
+
+			try {
+				$this->model = $this->provider->retrieveById($user->ID);
+			}
+			finally {
+				$this->resolving = false;
+			}
+		}
+
+		return $this->model;
+	}
+
+	protected function currentWPUser(): ?\WP_User {
 		// Hàm pluggable chưa có trước hook "plugins_loaded".
 		if (!function_exists('wp_get_current_user')) {
 			return null;
@@ -31,19 +72,20 @@ class WordPressGuard implements StatefulGuard {
 	}
 
 	public function id(): ?int {
-		return $this->user()?->ID;
+		return $this->currentWPUser()?->ID;
 	}
 
 	public function check(): bool {
-		return $this->user() !== null;
+		return $this->currentWPUser() !== null;
 	}
 
 	public function guest(): bool {
 		return !$this->check();
 	}
 
+	/** Giống Laravel: chỉ báo có khi user đã được nạp, để nơi gọi biết user() không phát sinh truy vấn. */
 	public function hasUser(): bool {
-		return $this->check();
+		return $this->check() && (!$this->provider || $this->model !== null);
 	}
 
 	/** @return $this */

@@ -7,9 +7,11 @@ use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Foundation\Events\PublishingStubs;
 use Illuminate\Support\ServiceProvider;
 use WPSPCORE\App\Auth\WordPressGuard;
 use WPSPCORE\App\Cache\WordPressDrivers;
+use WPSPCORE\App\Console\Commands\Extends\ModelMakeCommand;
 use WPSPCORE\App\Database\FactoryResolver;
 use WPSPCORE\App\Routes\PackageRoutes;
 use WPSPCORE\App\View\PhpEngine;
@@ -27,7 +29,10 @@ class AppServiceProvider extends ServiceProvider {
 		$this->app->alias(Kernel::class, 'commands');
 
 		// Driver "wordpress" cho guard, "transient" / "object" / "phpfastcache" cho cache.
-		$this->callAfterResolving('auth', fn(AuthManager $auth) => $auth->extend('wordpress', fn() => new WordPressGuard()));
+		$this->callAfterResolving('auth', fn(AuthManager $auth) => $auth->extend(
+			'wordpress',
+			fn($app, $name, $config) => new WordPressGuard($auth->createUserProvider($config['provider'] ?? null))
+		));
 		$this->callAfterResolving('cache', fn(CacheManager $cache) => WordPressDrivers::register($cache));
 
 		// View PHP thuần có $this->extends(), section(), yield()...
@@ -45,12 +50,23 @@ class AppServiceProvider extends ServiceProvider {
 	public function boot() {
 		FactoryResolver::register();
 
+		// stub:publish phải xuất stub model của WPSP (có ModelsTrait), không phải bản gốc của Laravel.
+		$this->app['events']->listen(PublishingStubs::class, function(PublishingStubs $event) {
+			foreach (['model.stub', 'model.pivot.stub', 'model.morph-pivot.stub'] as $stub) {
+				$event->stubs = array_diff($event->stubs, [$stub]) + [ModelMakeCommand::STUBS_PATH . $stub => $stub];
+			}
+		});
+
 		// url(), redirect('/x'), URL::signedRoute()... lấy gốc theo file PHP đang chạy, nên trong wp-admin và AJAX
 		// sẽ ra "/wp-admin/admin.php/x". Chế độ public/ (WPSP_ORIGINAL_START) không đi qua WordPress thì giữ nguyên.
 		if (function_exists('home_url') && !defined('WPSP_ORIGINAL_START')) {
 			$this->app['url']->forceRootUrl(home_url());
 
-			(new PackageRoutes($this->app['funcs']))->init();
+			// config:cache, route:cache và optimize dựng một Application mới thẳng từ bootstrap/app.php, không qua WPSP::start(),
+			// nên ở đó chưa có "funcs" và cũng không cần nối route vào WordPress.
+			if ($this->app->bound('funcs')) {
+				(new PackageRoutes($this->app['funcs']))->init();
+			}
 		}
 
 		// Plugin có thể thay "view" bằng engine khác (vd: BladeOne).
