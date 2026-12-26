@@ -5,6 +5,7 @@ namespace WPSPCORE\App\Exceptions;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Exceptions\Renderer as WPSPRenderer;
@@ -160,6 +161,17 @@ class Handler extends BaseInstances {
 		exit;
 	}
 
+	/**
+	 * Mã HTTP của trang lỗi, giống Laravel: lỗi HTTP và lỗi validate giữ mã riêng, còn lại là 500.
+	 */
+	public static function statusCodeOf(\Throwable $e): int {
+		return match (true) {
+			$e instanceof HttpExceptionInterface => $e->getStatusCode(),
+			$e instanceof ValidationException    => $e->status,
+			default                              => 500,
+		};
+	}
+
 	public function fallbackException(\Throwable $e) {
 		$app = $this->funcs->_getApplication();
 
@@ -183,12 +195,15 @@ class Handler extends BaseInstances {
 					$status  = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 500;
 
 					if (trim((string)$content) !== '') {
-						@http_response_code($status);
+						// Không dùng http_response_code(): PHP bỏ qua nó khi WordPress đã gọi status_header() trước đó.
+						status_header($status);
 						echo $content;
 						exit;
 					}
 				}
 				elseif (is_string($response) && trim($response) !== '') {
+					// Renderer chỉ trả về HTML, không kèm mã trạng thái: tự gửi, nếu không trang lỗi mang mã 200.
+					status_header(static::statusCodeOf($e));
 					echo $response;
 					exit;
 				}

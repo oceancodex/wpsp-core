@@ -123,13 +123,31 @@ class TransientLock extends Lock {
 
 		$expiresAt = time() + ($this->seconds > 0 ? $this->seconds : $this->defaultTimeoutInSeconds);
 
+		// Nhiều request giành cùng một khoá thì MySQL có thể huỷ bớt câu lệnh (deadlock). Đó chỉ là chưa lấy được khoá,
+		// block() sẽ thử lại, nên không để WordPress in lỗi ra trang hay ghi vào debug.log.
+		$suppressed = $wpdb->suppress_errors(true);
+
 		$wpdb->query($wpdb->prepare(
 			"INSERT IGNORE INTO {$this->table} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
 			$this->key(),
 			$this->owner . '|' . $expiresAt
 		));
 
+		$wpdb->suppress_errors($suppressed);
+
+		// Lỗi khác (mất bảng, hết quyền ghi...) vẫn báo như bình thường.
+		if ($wpdb->last_error && !$this->causedByConcurrency($wpdb->last_error)) {
+			$wpdb->print_error($wpdb->last_error);
+		}
+
 		return (int) $wpdb->rows_affected === 1;
+	}
+
+	/**
+	 * Lỗi do các request tranh nhau cùng một dòng, giống ConcurrencyErrorDetector của Laravel.
+	 */
+	protected function causedByConcurrency(string $error): bool {
+		return (bool) preg_match('/deadlock|lock wait timeout|record has changed since last read/i', $error);
 	}
 
 	protected function readRaw(): ?string {

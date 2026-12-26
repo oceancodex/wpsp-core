@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Spatie\FlareClient\Report;
 use Spatie\Ignition\ErrorPage\Renderer;
 use Spatie\LaravelIgnition\ContextProviders\LaravelRequestContextProvider;
+use WPSPCORE\App\Exceptions\Handler;
 use WPSPCORE\App\Integrations\LaravelIgnition\ContextProviders\WPSPRequestContextProvider;
 use WPSPCORE\App\Integrations\LaravelIgnition\ErrorPage\ErrorPageViewModel;
 
@@ -52,6 +53,9 @@ class Ignition extends \Spatie\Ignition\Ignition {
 			$this->customHtmlHead,
 			$this->customHtmlBody,
 		);
+
+		// Renderer của Ignition chỉ in HTML, không gửi mã trạng thái: tự gửi, nếu không trang lỗi mang mã 200.
+		status_header(Handler::statusCodeOf($throwable));
 
 		(new Renderer())->render(['viewModel' => $viewModel], self::viewPath('errorPage'));
 	}
