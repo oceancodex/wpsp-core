@@ -2,6 +2,7 @@
 
 namespace WPSPCORE\App\Routes\Apis;
 
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Routes\BaseRoute;
 
@@ -137,11 +138,24 @@ class Apis extends BaseRoute {
 							]
 						);
 
-						// Middleware gọi abort(404, '...') → REST trả đúng status + message, thay vì 401 / 403 mặc định.
+						// Middleware ném exception: abort(404, '...'), AuthorizationException, ValidationException...
+						// → REST trả đúng status + message, thay vì 401 / 403 mặc định.
 						$blocked = $cached[$userId] ? null : $this->getBlockedMiddlewareResponse($this->request);
-						if ($blocked instanceof HttpExceptionInterface) {
-							$status           = $blocked->getStatusCode();
-							$cached[$userId] = new \WP_Error('rest_http_' . $status, $blocked->getMessage() ?: get_status_header_desc($status), ['status' => $status]);
+						if ($blocked instanceof \Throwable) {
+							$status  = $this->getResponseStatusCode($blocked);
+							$message = $blocked->getMessage();
+							$data    = ['status' => $status];
+
+							// Lỗi 5xx khác abort() có thể chứa câu SQL, đường dẫn... → chỉ hiện nguyên nhân khi bật debug.
+							if ($status >= 500 && !$blocked instanceof HttpExceptionInterface && !$this->funcs->_config('app.debug')) {
+								$message = 'Internal Server Error.';
+							}
+
+							if ($blocked instanceof ValidationException) {
+								$data['errors'] = $blocked->errors();
+							}
+
+							$cached[$userId] = new \WP_Error('rest_http_' . $status, $message ?: get_status_header_desc($status), $data);
 						}
 
 						$results[$wpRestRequest] = $cached;

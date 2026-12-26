@@ -3,13 +3,16 @@
 namespace WPSPCORE\App\Routes;
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\Exceptions\OriginMismatchException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\ViewException;
@@ -18,6 +21,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Database\OptionModel;
 use WPSPCORE\App\Database\UserModel;
+use WPSPCORE\App\Exceptions\Handler as ExceptionHandler;
 use WPSPCORE\App\Http\Middleware\ThrottleRequests;
 use WPSPCORE\App\Support\SharedState;
 
@@ -444,10 +448,25 @@ trait RouteTrait {
 				]);
 			}
 		}
-		catch (HttpExceptionInterface|HttpResponseException $e) {
-			// abort() trong middleware = chặn route này. Không dừng request tại đây, vì middleware của
-			// nhiều route (menu, widget...) chạy trên mọi trang; trang lỗi chỉ gửi khi route được truy cập.
-			$this->rememberBlockedMiddlewareResponse($request, $e instanceof HttpResponseException ? $e->getResponse() : $e);
+		catch (HttpResponseException $e) {
+			$this->rememberBlockedMiddlewareResponse($request, $e->getResponse());
+			return false;
+		}
+		catch (\Throwable $e) {
+			$status = $this->blockingExceptionStatus($e);
+
+			if ($status === null) {
+				throw $e;
+			}
+
+			// Trang lỗi có thể không bao giờ được gửi (xem dưới) → lỗi 5xx phải ghi log ngay.
+			if ($status >= 500 && !$e instanceof HttpExceptionInterface) {
+				$this->reportByPluginHandler($e);
+			}
+
+			// abort(), $this->authorize()... trong middleware = chặn route này. Không dừng request tại đây, vì middleware
+			// của nhiều route (menu, widget...) chạy trên mọi trang; trang lỗi chỉ gửi khi route được truy cập.
+			$this->rememberBlockedMiddlewareResponse($request, $e);
 			return false;
 		}
 
@@ -922,9 +941,10 @@ trait RouteTrait {
 			do_action($this->hookPrefix() . '_before_send_middleware_response', $response, $request);
 		}
 
-		// Middleware gọi abort(404), abort(403)...
-		if ($response instanceof HttpExceptionInterface) {
-			$this->renderByPluginHandler($response);
+		// Middleware ném exception: abort(404), AuthorizationException, ValidationException...
+		if ($response instanceof \Throwable) {
+			// Lỗi 5xx khác abort() đã được ghi log lúc bắt (xem runMiddlewareLeaf()).
+			$this->renderByPluginHandler($response, $response instanceof HttpExceptionInterface || $this->getResponseStatusCode($response) < 500);
 		}
 
 		// Response có send(): Symfony / Illuminate / Lite Response, RedirectResponse...
@@ -1066,6 +1086,9 @@ trait RouteTrait {
 	protected function getResponseStatusCode($res): ?int {
 		if (!is_object($res)) {
 			return null;
+		}
+		if ($res instanceof \Throwable) {
+			return $this->blockingExceptionStatus($res);
 		}
 		if (method_exists($res, 'getStatusCode')) {
 			return (int)$res->getStatusCode();
@@ -1988,7 +2011,7 @@ trait RouteTrait {
 		catch (ModelNotFoundException $e) {
 			$this->renderByPluginHandler($e);
 		}
-		catch (AuthorizationException $e) {
+		catch (AuthorizationException|AuthenticationException $e) {
 			$this->renderByPluginHandler($e);
 		}
 		catch (\Throwable $e) {
@@ -2592,16 +2615,45 @@ trait RouteTrait {
 	 *   exception thông thường (422, 403, 404) sẽ thành Fatal error.
 	 * - app.debug = true: khối catch bên ngoài có thể nuốt exception trước khi tới handler toàn cục.
 	 */
-	protected function renderByPluginHandler(\Throwable $e): never {
-		$handler = $this->funcs->_getRootNamespace() . '\\App\\Widen\\Exceptions\\Handler';
+	protected function renderByPluginHandler(\Throwable $e, bool $report = true): never {
+		$handler = $this->pluginExceptionHandler();
 
-		if (!is_callable([$handler, 'instance'])) {
+		if ($handler === null) {
 			throw $e;
 		}
 
-		$handler::instance()->report($e);
-		$handler::instance()->render($e);
+		if ($report) {
+			$handler->report($e);
+		}
+
+		$handler->render($e);
 		exit;
+	}
+
+	protected function reportByPluginHandler(\Throwable $e): void {
+		$this->pluginExceptionHandler()?->report($e);
+	}
+
+	protected function pluginExceptionHandler() {
+		$handler = $this->funcs->_getRootNamespace() . '\\App\\Widen\\Exceptions\\Handler';
+
+		return is_callable([$handler, 'instance']) ? $handler::instance() : null;
+	}
+
+	/**
+	 * Mã lỗi khi exception ném trong middleware nghĩa là "chặn route này", hoặc null nếu là lỗi thật (phải ném lại).
+	 */
+	protected function blockingExceptionStatus(\Throwable $e): ?int {
+		$isBlocking = $e instanceof HttpExceptionInterface
+			|| $e instanceof AuthenticationException
+			|| $e instanceof AuthorizationException
+			|| $e instanceof ModelNotFoundException
+			|| $e instanceof OriginMismatchException
+			|| $e instanceof TokenMismatchException
+			|| $e instanceof ValidationException
+			|| $this->renderableException($e) === $e;
+
+		return $isBlocking ? ExceptionHandler::statusCodeOf($e) : null;
 	}
 
 	/*

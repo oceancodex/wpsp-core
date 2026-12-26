@@ -2,11 +2,16 @@
 
 namespace WPSPCORE\App\Exceptions;
 
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\OriginMismatchException;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
+use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -51,8 +56,7 @@ class Handler extends BaseInstances {
 				// Mã lỗi mặc định, render() có thể gửi mã khác. Không gửi trước thì trang lỗi mang mã 200.
 				status_header(static::statusCodeOf($e));
 
-				$app     = $this->funcs->_getApplication();
-				$request = $app && $app->bound('request') ? $app->make('request') : Request::capture();
+				$request = $this->currentRequest();
 				$result  = $e->render($request);
 
 				// Giống Laravel: render() có thể trả về response hoặc mảng (JSON).
@@ -84,10 +88,23 @@ class Handler extends BaseInstances {
 
 		// abort(404), abort(403)... của Laravel ném HttpException của Symfony (không có render())
 		// → trang lỗi với đúng status code, kể cả khi bật debug (giống Laravel).
-		if ($e instanceof HttpExceptionInterface) {
+		// OriginMismatchException: middleware PreventRequestForgery khi request đến từ trang khác.
+		if ($e instanceof HttpExceptionInterface || $e instanceof OriginMismatchException) {
 			$this->handleHttpException($e);
 			exit;
 		}
+
+		// Auth::authenticate(), middleware "auth"... của Laravel khi chưa đăng nhập.
+		if ($e instanceof AuthenticationException) {
+			$this->handleAuthenticationException($e);
+			exit;
+		}
+	}
+
+	protected function currentRequest(): Request {
+		$app = $this->funcs->_getApplication();
+
+		return $app && $app->bound('request') ? $app->make('request') : Request::capture();
 	}
 
 	public function report(\Throwable $e) {
@@ -97,6 +114,17 @@ class Handler extends BaseInstances {
 
 		if (method_exists($e, 'report')) {
 			return $e->report();
+		}
+
+		// Tắt debug: lỗi 5xx có trang lỗi riêng không còn là Fatal error nên PHP không ghi log → ghi tại đây.
+		if (!$e instanceof HttpExceptionInterface && static::statusCodeOf($e) >= 500) {
+			$this->logWhenDebugIsOff($e);
+		}
+	}
+
+	protected function logWhenDebugIsOff(\Throwable $e): void {
+		if (!$this->funcs->_config('app.debug')) {
+			error_log('Uncaught ' . $e);
 		}
 	}
 
@@ -201,11 +229,28 @@ class Handler extends BaseInstances {
 	 * Mã HTTP của trang lỗi, giống Laravel: lỗi HTTP và lỗi validate giữ mã riêng, còn lại là 500.
 	 */
 	public static function statusCodeOf(\Throwable $e): int {
-		return match (true) {
-			$e instanceof HttpExceptionInterface => $e->getStatusCode(),
-			$e instanceof ValidationException    => $e->status,
-			default                              => static::ownStatusCodeOf($e) ?? 500,
-		};
+		return static::declareStatus(match (true) {
+			$e instanceof HttpExceptionInterface  => $e->getStatusCode(),
+			$e instanceof ValidationException     => $e->status,
+			$e instanceof AuthenticationException => 401,
+			$e instanceof AuthorizationException  => $e->status() ?? 403,
+			$e instanceof OriginMismatchException => 403,
+			$e instanceof ModelNotFoundException  => 404,
+			$e instanceof TokenMismatchException  => 419,
+			default                               => static::ownStatusCodeOf($e) ?? 500,
+		});
+	}
+
+	/**
+	 * Khai báo mã lỗi WordPress không biết (vd: 419 của Laravel).
+	 * Không khai báo thì status_header() bỏ qua mã đó và trang lỗi mang mã 200.
+	 */
+	protected static function declareStatus(int $status): int {
+		if (function_exists('get_status_header_desc') && get_status_header_desc($status) === '') {
+			$GLOBALS['wp_header_to_desc'][$status] = $status === 419 ? 'Page Expired' : (Response::$statusTexts[$status] ?? 'Error');
+		}
+
+		return $status;
 	}
 
 	/**
@@ -264,9 +309,9 @@ class Handler extends BaseInstances {
 			}
 		}
 
-		// Tắt debug: report() không ghi log và trang lỗi không nêu nguyên nhân → ghi log tại đây, nếu không lỗi bị mất dấu.
-		if (!$this->funcs->_config('app.debug')) {
-			error_log('Uncaught ' . $e);
+		// Trang lỗi không nêu nguyên nhân khi tắt debug → ghi log, nếu không lỗi bị mất dấu. Lỗi 5xx đã ghi ở report().
+		if (static::statusCodeOf($e) < 500) {
+			$this->logWhenDebugIsOff($e);
 		}
 
 		// 2) Nếu tồn tại handler trước đó của WordPress/Plugin khác thì gọi lại.
@@ -289,7 +334,7 @@ class Handler extends BaseInstances {
 
 		$message    = $e->getMessage();
 		$guards     = method_exists($e, 'guards') ? $e->guards() : [];
-		$redirectTo = method_exists($e, 'redirectTo') ? $e->redirectTo() : null;
+		$redirectTo = method_exists($e, 'redirectTo') ? $e->redirectTo($this->currentRequest()) : null;
 
 		/**
 		 * Với request AJAX hoặc REST API.
@@ -389,7 +434,7 @@ class Handler extends BaseInstances {
 	}
 
 	protected function handleHttpException(\Throwable $e) {
-		$statusCode = method_exists($e, 'getStatusCode') ? $e->getStatusCode() : 500;
+		$statusCode = method_exists($e, 'getStatusCode') ? static::declareStatus($e->getStatusCode()) : static::statusCodeOf($e);
 		$message    = $e->getMessage() ?: (Response::$statusTexts[$statusCode] ?? '');
 		$headers    = method_exists($e, 'getHeaders') ? $e->getHeaders() : [];
 
