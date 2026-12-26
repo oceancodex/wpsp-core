@@ -2779,6 +2779,7 @@ trait RouteTrait {
 	 *
 	 * - Có ID (named capture → query → POST → $args): findOrFail(ID).
 	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi dừng với mã 404.
+	 *   Lỗi khác khi truy vấn → ghi log rồi dừng với mã 500.
 	 * - Không có ID, param có default: thử findOrFail(default),
 	 *   lỗi thì dùng chính default.
 	 * - Không có ID, không default: null.
@@ -2810,15 +2811,16 @@ trait RouteTrait {
 			try {
 				return $this->requestStash($request, $memoKey, $className::query()->findOrFail($modelId));
 			}
-			catch (\Exception $exception) {
+			catch (ModelNotFoundException $exception) {
 				do_action($this->hookPrefix() . '_model_not_found', $className, $modelId, $exception);
 
 				// Message chứa id lấy từ URL: abortWithStatus() escape khi in ra trang HTML, trả JSON cho AJAX / REST.
-				if ($exception instanceof ModelNotFoundException) {
-					$this->abortWithStatus($exception->getMessage(), 404, '404 - Not Found');
-				}
-
-				// Lỗi khác (vd: QueryException) không phải "không tìm thấy", message có thể chứa câu SQL.
+				$this->abortWithStatus($exception->getMessage(), 404, '404 - Not Found');
+			}
+			catch (\Exception $exception) {
+				// Lỗi khác (vd: QueryException) không phải "không tìm thấy", message có thể chứa câu SQL, tên máy chủ, tên database:
+				// không chạy "_model_not_found" vì nơi nghe action này in message ra trang, chỉ ghi log.
+				$this->reportException($exception);
 				$this->abortWithStatus($this->safeErrorMessage($exception), 500, '500 - Internal Server Error');
 			}
 		}
