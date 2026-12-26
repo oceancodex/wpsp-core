@@ -342,7 +342,7 @@ class UsersPage {
 }
 ```
 
-- Model được tìm bằng `findOrFail`. Không tìm thấy thì chạy action `{prefix}_model_not_found` rồi `wp_die` với message của exception (status mặc định của `wp_die`, không phải 404).
+- Model được tìm bằng `findOrFail`. Không tìm thấy thì chạy action `{prefix}_model_not_found` rồi dừng với mã 404: trang lỗi (message đã escape), hoặc JSON nếu client muốn JSON. Lỗi khác khi truy vấn thì mã 500, message chỉ hiện khi `WP_DEBUG`.
 - Middleware và action dùng chung một instance model, nên chỉ có 1 query.
 - Tên tham số route có thể là bất kỳ, miễn action khai báo kiểu Model cho đúng tên đó:
 

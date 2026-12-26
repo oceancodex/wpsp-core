@@ -474,6 +474,25 @@ abstract class BaseAdminPage extends BaseInstances {
 		}
 	}
 
+	/**
+	 * Một mẫu URL trong "urlsMatchHighlightMenu" / "urlsMatchCurrentAccess" (chuỗi hoặc regex) có khớp với request hiện tại hay không.
+	 *
+	 * WordPress mở trang theo $_GET, nên "?tab=settings&page=wpsp" và "?page=wpsp&a=1&tab=settings" cũng là tab Settings.\
+	 * Vì vậy ngoài URL gốc còn so với URL đã xếp lại tham số theo thứ tự của mẫu (xem Funcs::_adminRouteUris()).
+	 */
+	private function matchCurrentUrl($pattern, $currentRequest): bool {
+		// Nếu URL không phải regex, hãy chuyển nó thành regex.
+		$regex = str_starts_with($pattern, '/') ? $pattern : '/' . $this->funcs->_regexPath($pattern) . '/iu';
+
+		foreach ($this->funcs->_adminRouteUris($pattern, $currentRequest) as $uri) {
+			if (@preg_match($regex, $uri)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	private function matchHighlightMenu() {
 		$currentRequest = $this->request->getRequestUri();
 
@@ -487,11 +506,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		 */
 		if (!empty($this->urlsMatchHighlightMenu) && is_array($this->urlsMatchHighlightMenu)) {
 			foreach ($this->urlsMatchHighlightMenu as $urlMatchHighlightMenu) {
-				// Nếu URL không phải regex, hãy chuyển nó thành regex.
-				if (!str_starts_with($urlMatchHighlightMenu, '/')) {
-					$urlMatchHighlightMenu = '/' . $this->funcs->_regexPath($urlMatchHighlightMenu) . '/iu';
-				}
-				if (@preg_match($urlMatchHighlightMenu, $currentRequest)) {
+				if ($this->matchCurrentUrl($urlMatchHighlightMenu, $currentRequest)) {
 					add_filter('parent_file', function($parent_file) {
 						return $this->parent_slug;
 					});
@@ -546,12 +561,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		 */
 		if (!empty($this->urlsMatchCurrentAccess) && is_array($this->urlsMatchCurrentAccess)) {
 			foreach ($this->urlsMatchCurrentAccess as $urlMatchCurrentAccess) {
-				// Nếu URL không phải regex, hãy chuyển nó thành regex.
-				if (!str_starts_with($urlMatchCurrentAccess, '/')) {
-					$urlMatchCurrentAccess = '/'.$this->funcs->_regexPath($urlMatchCurrentAccess).'/iu';
-				}
-
-				if (@preg_match($urlMatchCurrentAccess, $currentRequest)) {
+				if ($this->matchCurrentUrl($urlMatchCurrentAccess, $currentRequest)) {
 					$this->assets();
 
 					if ($this->screenId) {

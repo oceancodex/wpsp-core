@@ -2613,6 +2613,9 @@ trait RouteTrait {
 	/**
 	 * Dừng request với status code: JSON nếu client muốn JSON, ngược lại wp_die().\
 	 * Luôn dừng hẳn để không có output nào bị nối thêm sau response lỗi.
+	 *
+	 * $message là chữ thường (lý do của Policy, message của exception có thể chứa dữ liệu người dùng nhập):
+	 * trang HTML escape tại đây, JSON giữ nguyên. Nơi gọi không tự escape.
 	 */
 	protected function abortWithStatus(string $message, int $status, string $title, array $headers = []): void {
 		if ($this->funcs->_wantsJson()) {
@@ -2623,7 +2626,7 @@ trait RouteTrait {
 
 		$this->sendHeaders($headers);
 
-		wp_die('<h1>' . $title . '</h1><p>' . $message . '</p>', $title, [
+		wp_die('<h1>' . $title . '</h1><p>' . esc_html($message) . '</p>', $title, [
 			'back_link' => true,
 			'response'  => $status,
 		]);
@@ -2775,7 +2778,7 @@ trait RouteTrait {
 	 * Eloquent model binding cho 1 param.
 	 *
 	 * - Có ID (named capture → query → POST → $args): findOrFail(ID).
-	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi wp_die.
+	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi dừng với mã 404.
 	 * - Không có ID, param có default: thử findOrFail(default),
 	 *   lỗi thì dùng chính default.
 	 * - Không có ID, không default: null.
@@ -2809,9 +2812,14 @@ trait RouteTrait {
 			}
 			catch (\Exception $exception) {
 				do_action($this->hookPrefix() . '_model_not_found', $className, $modelId, $exception);
-				wp_die($exception->getMessage(), $exception->getMessage(), [
-					'back_link' => true,
-				]);
+
+				// Message chứa id lấy từ URL: abortWithStatus() escape khi in ra trang HTML, trả JSON cho AJAX / REST.
+				if ($exception instanceof ModelNotFoundException) {
+					$this->abortWithStatus($exception->getMessage(), 404, '404 - Not Found');
+				}
+
+				// Lỗi khác (vd: QueryException) không phải "không tìm thấy", message có thể chứa câu SQL.
+				$this->abortWithStatus($this->safeErrorMessage($exception), 500, '500 - Internal Server Error');
 			}
 		}
 

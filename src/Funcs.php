@@ -1489,8 +1489,11 @@ class Funcs extends BaseInstances {
 
 		// Chỉ lấy những params được khai báo
 		foreach ($params as $key) {
+			// "?tab[]=x" cho ra mảng, không ghép thành chuỗi được → xem như tham số không có giá trị.
+			$value = $queryParams[$key] ?? null;
+
 			// Ghép key và value để phân biệt
-			$selectedParts[] = $key . '=' . ($queryParams[$key] ?? null);
+			$selectedParts[] = $key . '=' . (is_scalar($value) ? $value : '');
 		}
 
 		// Ghép các phần lại thành một chuỗi
