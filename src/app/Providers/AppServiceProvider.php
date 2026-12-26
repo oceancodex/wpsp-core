@@ -5,9 +5,11 @@ namespace WPSPCORE\App\Providers;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Events\PublishingStubs;
+use Illuminate\Foundation\Events\VendorTagPublished;
 use Illuminate\Support\ServiceProvider;
 use WPSPCORE\App\Auth\WordPressGuard;
 use WPSPCORE\App\Cache\WordPressDrivers;
@@ -57,6 +59,10 @@ class AppServiceProvider extends ServiceProvider {
 			}
 		});
 
+		if ($this->app->runningInConsole()) {
+			$this->renameAppNamespace();
+		}
+
 		// url(), redirect('/x'), URL::signedRoute()... lấy gốc theo file PHP đang chạy, nên trong wp-admin và AJAX
 		// sẽ ra "/wp-admin/admin.php/x". Chế độ public/ (WPSP_ORIGINAL_START) không đi qua WordPress thì giữ nguyên.
 		if (function_exists('home_url') && !defined('WPSP_ORIGINAL_START')) {
@@ -77,6 +83,42 @@ class AppServiceProvider extends ServiceProvider {
 				__DIR__.'/../../resources/views/exceptions/renderer'
 			);
 		}
+	}
+
+	/**
+	 * Lệnh cài của package (fortify:install, telescope:install, vendor:publish...) xuất ra tệp PHP với namespace "App\"
+	 * của Laravel. Plugin dùng namespace riêng (vd: WPSP\App\) nên các lớp đó không nạp được: đổi lại ngay sau khi xuất.
+	 */
+	protected function renameAppNamespace(): void {
+		$rename = function(string $file) {
+			$code = file_get_contents($file);
+			$new  = preg_replace(
+				'/(?<![\w\\\\])(\\\\?)App\\\\(?=[A-Z])/',
+				'${1}' . addcslashes($this->app->getNamespace(), '\\'),
+				$code
+			);
+
+			if ($new !== null && $new !== $code) {
+				file_put_contents($file, $new);
+			}
+		};
+
+		$this->app['events']->listen(VendorTagPublished::class, function(VendorTagPublished $event) use ($rename) {
+			foreach ($event->paths as $to) {
+				foreach (is_dir($to) ? $this->app['files']->allFiles($to) : [$to] as $file) {
+					if (is_file($file) && preg_match('/\.(php|stub)$/', (string)$file)) {
+						$rename((string)$file);
+					}
+				}
+			}
+		});
+
+		// Các lệnh cài ghi thêm provider vào bootstrap/providers.php sau khi đã xuất tệp.
+		$this->app['events']->listen(CommandFinished::class, function() use ($rename) {
+			if (is_file($providers = $this->app->getBootstrapProvidersPath())) {
+				$rename($providers);
+			}
+		});
 	}
 
 }

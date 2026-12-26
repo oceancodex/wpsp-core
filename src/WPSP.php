@@ -29,6 +29,7 @@ use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
 use WPSPCORE\App\Support\SharedState;
 use WPSPCORE\App\View\Directives\adminpagemetaboxes;
+use WPSPCORE\App\View\PackageTranslations;
 
 abstract class WPSP extends BaseInstances {
 
@@ -183,6 +184,9 @@ abstract class WPSP extends BaseInstances {
 		// Laravel luôn có sẵn "request" trước khi đăng ký provider. Thiếu nó, package nào dùng tới "url"
 		// ngay trong register() (vd: nwidart/laravel-modules) sẽ làm sập cả site lẫn artisan.
 		$this->application->instance('request', $this->request);
+
+		// Cần config để biết có bật không, và phải xong trước khi provider của package chạy.
+		$this->application->afterBootstrapping(LoadConfiguration::class, fn($app) => PackageTranslations::load($app));
 
 		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
 		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).

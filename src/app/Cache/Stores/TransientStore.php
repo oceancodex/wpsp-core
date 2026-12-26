@@ -276,6 +276,8 @@ class TransientStore extends TaggableStore implements LockProvider {
 	}
 
 	protected function incrementOrDecrement($key, $value, Closure $callback): int|bool {
+		$this->forgetRuntimeCopy($key);
+
 		$payload = $this->payload($key);
 
 		if ($payload === null) {
@@ -373,14 +375,34 @@ class TransientStore extends TaggableStore implements LockProvider {
 	}
 
 	/**
-	 * Clear WordPress' per-request option caches after writing rows directly.
+	 * WordPress nhớ giá trị đã đọc trong suốt request. Đang giữ khoá để tăng / giảm số đếm thì phải đọc lại từ nơi lưu,
+	 * nếu không các request chạy cùng lúc sẽ cùng cộng từ một số cũ rồi ghi đè lên nhau.
 	 */
-	protected function forgetOptionCaches(array $names): void {
-		foreach ($names as $name) {
-			wp_cache_delete($name, 'options');
+	protected function forgetRuntimeCopy($key): void {
+		$name = $this->transientKey($key);
+
+		if ($this->usingObjectCache()) {
+			// Tham số force: drop-in đọc lại từ Redis / Memcached thay vì bản đang nhớ.
+			wp_cache_get($name, $this->objectCacheGroup(), true);
+			return;
 		}
 
-		$notOptions = wp_cache_get('notoptions', 'options');
+		$names = [$this->timeoutPrefix() . $name, $this->valuePrefix() . $name];
+
+		$this->usesSitemeta()
+			? $this->forgetOptionCaches($names, 'site-options', get_current_network_id() . ':')
+			: $this->forgetOptionCaches($names);
+	}
+
+	/**
+	 * Clear WordPress' per-request option caches after writing rows directly.
+	 */
+	protected function forgetOptionCaches(array $names, string $group = 'options', string $keyPrefix = ''): void {
+		foreach ($names as $name) {
+			wp_cache_delete($keyPrefix . $name, $group);
+		}
+
+		$notOptions = wp_cache_get($keyPrefix . 'notoptions', $group);
 
 		if (is_array($notOptions)) {
 			$changed = false;
@@ -393,7 +415,7 @@ class TransientStore extends TaggableStore implements LockProvider {
 			}
 
 			if ($changed) {
-				wp_cache_set('notoptions', $notOptions, 'options');
+				wp_cache_set($keyPrefix . 'notoptions', $notOptions, $group);
 			}
 		}
 	}
