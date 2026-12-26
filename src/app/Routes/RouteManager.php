@@ -254,6 +254,13 @@ class RouteManager extends BaseInstances {
 				}
 			}
 
+			// Các loại còn lại cần class có method init(). Bỏ qua kèm thông báo,
+			// thay vì lỗi "Cannot use object of type Closure as array" làm sập trang.
+			if ($routeItem->callback instanceof \Closure && !in_array($type, ['Actions', 'Filters', 'Ajaxs', 'Apis'], true)) {
+				_doing_it_wrong('Route::' . $method, 'Route ' . $type . ' [' . $fullPath . '] does not support closures. Use [YourClass::class, \'index\'] instead.', '');
+				return;
+			}
+
 			// Chạy route.
 			$route::instance()->execute($routeItem);
 

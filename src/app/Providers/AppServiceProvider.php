@@ -11,6 +11,7 @@ use Illuminate\Support\ServiceProvider;
 use WPSPCORE\App\Auth\WordPressGuard;
 use WPSPCORE\App\Cache\WordPressDrivers;
 use WPSPCORE\App\Database\FactoryResolver;
+use WPSPCORE\App\Routes\PackageRoutes;
 use WPSPCORE\App\View\PhpEngine;
 
 class AppServiceProvider extends ServiceProvider {
@@ -43,6 +44,14 @@ class AppServiceProvider extends ServiceProvider {
 	 */
 	public function boot() {
 		FactoryResolver::register();
+
+		// url(), redirect('/x'), URL::signedRoute()... lấy gốc theo file PHP đang chạy, nên trong wp-admin và AJAX
+		// sẽ ra "/wp-admin/admin.php/x". Chế độ public/ (WPSP_ORIGINAL_START) không đi qua WordPress thì giữ nguyên.
+		if (function_exists('home_url') && !defined('WPSP_ORIGINAL_START')) {
+			$this->app['url']->forceRootUrl(home_url());
+
+			(new PackageRoutes($this->app['funcs']))->init();
+		}
 
 		// Plugin có thể thay "view" bằng engine khác (vd: BladeOne).
 		// Chỉ khi bật debug: các component còn lại của trang lỗi do Laravel đăng ký, và chỉ có lúc đó.

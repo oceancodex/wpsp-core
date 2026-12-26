@@ -41,7 +41,7 @@ class RouteRemapCommand extends Command {
 		// Nếu không có "Funcs", hãy thoát.
 		if (!$this->funcs) {
 			$this->error('Unable to resolve application funcs. Application not booted?');
-			return 0;
+			return 1;
 		}
 
 		/**
@@ -64,7 +64,7 @@ class RouteRemapCommand extends Command {
 
 			if (!$host) {
 				$this->error('WP Config not found or database connection information in .env file is not configured.');
-				return 0;
+				return 1;
 			}
 
 			try {
@@ -88,12 +88,12 @@ class RouteRemapCommand extends Command {
 
 				if (!$test) {
 					$this->error('Unable to connect to database. Check wp-config.php or .env.');
-					return 0;
+					return 1;
 				}
 			}
 			catch (\Throwable $e) {
 				$this->error('Database server not found: ' . $e->getMessage());
-				return 0;
+				return 1;
 			}
 
 			$routeMap = $this->funcs->_getRouteMap()->getMap() ?? [];
@@ -127,7 +127,7 @@ class RouteRemapCommand extends Command {
 			}
 
 			$this->info('Remap routes successfully!');
-			return 1;
+			return 0;
 		}
 
 		// Nếu không có flag ignore-active-plugin, thử active plugin trước.
@@ -137,15 +137,18 @@ class RouteRemapCommand extends Command {
 			passthru(
 				'php artisan route:remap --ignore-active-plugin'
 				. ($this->option('ide') ? ' --ide=' . escapeshellarg(strtolower($this->option('ide') ?? '')) : '')
-				. ' 2>&1'
+				. ' 2>&1',
+				$exitCode
 			);
+
+			return $exitCode;
 		}
 		elseif ($pluginActivated === 'activated') {
 			// Gọi lại chính nó nhưng bỏ qua plugin check
 			return $this->call('route:remap', ['--ignore-active-plugin' => true, '--ide' => strtolower($this->option('ide') ?? '')]);
 		}
 
-		return 0;
+		return 1; // Không kích hoạt được plugin.
 	}
 
 	/*

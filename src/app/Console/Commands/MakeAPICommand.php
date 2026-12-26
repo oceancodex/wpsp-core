@@ -72,6 +72,9 @@ class MakeAPICommand extends Command {
 				$func = File::get(__DIR__ . '/../Funcs/APIs/api-namespace.func');
 			}
 		}
+		elseif ($version) {
+			$func = File::get(__DIR__ . '/../Funcs/APIs/api-version.func');
+		}
 		else {
 			$func = File::get(__DIR__ . '/../Funcs/APIs/api.func');
 		}
@@ -100,7 +103,10 @@ class MakeAPICommand extends Command {
 		 * Thêm class vào route.
 		 * ---
 		 */
-		$this->addClassToRoute('Apis', 'apis', $func, $use);
+		if (!$this->addClassToRoute('Apis', 'apis', $func, $use)) {
+			$this->error('API endpoint: "' . $path . '" already exists! Please try again.');
+			return 1;
+		}
 
 		// Done.
 		$this->info("Created new API endpoint: {$path}");

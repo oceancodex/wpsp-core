@@ -144,6 +144,10 @@ class MakeRewriteFrontPageCommand extends Command {
 		// Done.
 		$this->info('Created new rewrite front page: "' . $path . '"');
 
+		if (function_exists('get_page_by_path') && !get_page_by_path($rewritePageSlug, OBJECT, $rewritePagePostType)) {
+			$this->warn('Remember to create a "' . $rewritePagePostType . '" with the slug: "' . $rewritePageSlug . '"');
+		}
+
 		return 0;
 	}
 

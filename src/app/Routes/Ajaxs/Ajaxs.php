@@ -70,7 +70,7 @@ class Ajaxs extends BaseRoute {
 					'path_regex'        => $pathRegex,
 					'full_path'         => $fullPath,
 					'full_path_regex'   => $fullPathRegex,
-					'callback_function' => $callback[1] ?? null,
+					'callback_function' => is_array($callback) ? ($callback[1] ?? null) : null, // Callback có thể là Closure.
 				],
 			];
 
@@ -101,7 +101,7 @@ class Ajaxs extends BaseRoute {
 			 * 4. Gọi callback.
 			 */
 			$callback   = $this->prepareRouteCallback($callback, $constructParams);
-			$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route]);
+			$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['route' => $route]);
 			$this->resolveAndCall($callback, $callParams);
 		});
 

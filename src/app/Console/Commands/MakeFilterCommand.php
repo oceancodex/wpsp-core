@@ -69,7 +69,10 @@ class MakeFilterCommand extends Command {
 		 * Thêm class vào route.
 		 * ---
 		 */
-		$this->addClassToRoute('Filters', 'filters', $func, $use);
+		if (!$this->addClassToRoute('Filters', 'filters', $func, $use)) {
+			$this->error('Filter hook: "' . $filter . '" already exists! Please try again.');
+			return 1;
+		}
 
 		// Done.
 		$this->info("Created new filter hook: {$filter}");

@@ -357,12 +357,108 @@ class RouteData {
 	 *
 	 */
 
+	/*
+	 * Các hàm đọc giống \Illuminate\Routing\Route, để request()->routeIs(), request()->fingerprint(),
+	 * Route::current() và package Laravel (Livewire, Debugbar...) dùng được với route của WPSP.
+	 * Không dùng class của Illuminate để bản đầy đủ và bản LITE giống nhau.
+	 */
+
+	/** Tên route có khớp một trong các mẫu không. Vd: named('wpsp.*', 'auth.login'). */
+	public function named(...$patterns): bool {
+		if ($this->name === null) return false;
+
+		array_walk_recursive($patterns, function($pattern) use (&$matched) {
+			$regex   = str_replace('\*', '.*', preg_quote((string)$pattern, '#'));
+			$matched = $matched || preg_match('#^' . $regex . '\z#su', $this->name) === 1;
+		});
+
+		return (bool)$matched;
+	}
+
+	public function uri(): string {
+		return (string)$this->fullPath;
+	}
+
+	public function methods(): array {
+		$method = strtoupper((string)$this->method);
+		return $method === 'GET' ? ['GET', 'HEAD'] : [$method];
+	}
+
+	public function hasParameters(): bool {
+		return (bool)$this->parameters();
+	}
+
+	public function hasParameter($name): bool {
+		return array_key_exists($name, $this->parameters());
+	}
+
+	public function originalParameters(): array {
+		return $this->parameters();
+	}
+
+	public function originalParameter($name, $default = null) {
+		return $this->parameter($name, $default);
+	}
+
+	public function parametersWithoutNulls(): array {
+		return array_filter($this->parameters(), fn($value) => $value !== null);
+	}
+
+	public function parameterNames(): array {
+		return array_keys($this->parameters());
+	}
+
+	public function setParameter($name, $value): void {
+		$this->parameters[$name] = $value;
+	}
+
+	public function forgetParameter($name): void {
+		unset($this->parameters[$name]);
+	}
+
+	/** fullPath đã gồm prefix, nên không có prefix riêng để trả về. */
+	public function getPrefix(): ?string {
+		return null;
+	}
+
+	public function getAction($key = null) {
+		$isClosure = $this->callback instanceof \Closure;
+
+		$action = [
+			'uses'       => $isClosure ? $this->callback : $this->getActionName(),
+			'controller' => $isClosure ? null : $this->getActionName(),
+			'as'         => $this->name,
+			'middleware' => $this->gatherMiddleware(),
+		];
+
+		return $key === null ? $action : ($action[$key] ?? null);
+	}
+
+	public function getActionMethod(): string {
+		return is_array($this->callback) ? (string)($this->callback[1] ?? '') : 'Closure';
+	}
+
+	public function getControllerClass(): ?string {
+		$class = is_array($this->callback) ? ($this->callback[0] ?? null) : null;
+		return is_object($class) ? get_class($class) : $class;
+	}
+
+	/** Giống Laravel: $route->id là tham số "id" của route. */
+	public function __get($key) {
+		return $this->parameter($key);
+	}
+
+	/*
+	 *
+	 */
+
 	public function getName() {
 		return $this->name;
 	}
 
 	public function getActionName() {
-		return ($this->callback[0] ?? '') . '@' . ($this->callback[1] ?? '');
+		// Closure không đọc được như mảng → lỗi "Cannot use object of type Closure as array".
+		return is_array($this->callback) ? $this->getControllerClass() . '@' . $this->getActionMethod() : 'Closure';
 	}
 
 	public function getDomain() {

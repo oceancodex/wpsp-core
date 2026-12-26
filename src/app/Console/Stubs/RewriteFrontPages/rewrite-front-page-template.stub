@@ -41,8 +41,11 @@ class {{ class_name }} extends BaseRewriteFrontPage {
 	public function index(Request $request, $endpoint = null) {
 		global $wp_query, $post;
 
-		$post->post_content = 'Rewrite front page for path: ' . $this->path . ' - Content';
-		$post->post_title   = 'Rewrite front page for path: ' . $this->path . ' - Title';
+		// $post là null khi chưa có Page với slug khai báo ở $rewriteFrontPageSlug.
+		if ($post) {
+			$post->post_content = 'Rewrite front page for path: ' . $this->path . ' - Content';
+			$post->post_title   = 'Rewrite front page for path: ' . $this->path . ' - Title';
+		}
 
 		// Override SEO.
 		$this->seo();

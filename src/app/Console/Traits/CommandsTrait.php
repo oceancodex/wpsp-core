@@ -88,11 +88,19 @@ trait CommandsTrait {
 
 	public function addClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass) {
 		$routeContent = $this->getRouteContent($routeName);
+
+		// Dòng route này đã có (không tính dòng bị chú thích) → không thêm lần nữa.
+		if (preg_match('/^[ \t]*' . preg_quote(trim($newLineForFindFunction), '/') . '/m', $routeContent)) {
+			return false;
+		}
+
 		$routeContent = preg_replace('/public function ' . $findFunction . '([\S\s]*?)\{/iu', 'public function ' . $findFunction . "$1{\n" . $newLineForFindFunction, $routeContent);
 		if (!strpos($routeContent, $newLineUseClass)) {
 			$routeContent = preg_replace('/(\n\s*)class ' . $routeName . ' \{/iu', "\n" . $newLineUseClass . '$1class ' . $routeName . ' {', $routeContent);
 		}
 		$this->saveRouteContent($routeName, $routeContent);
+
+		return true;
 	}
 
 	/*

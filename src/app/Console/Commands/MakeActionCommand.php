@@ -69,7 +69,10 @@ class MakeActionCommand extends Command {
 		 * Thêm class vào route.
 		 * ---
 		 */
-		$this->addClassToRoute('Actions', 'actions', $func, $use);
+		if (!$this->addClassToRoute('Actions', 'actions', $func, $use)) {
+			$this->error('Action hook: "' . $action . '" already exists! Please try again.');
+			return 1;
+		}
 
 		// Done.
 		$this->info("Created new action hook: {$action}");

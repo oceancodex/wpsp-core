@@ -80,7 +80,10 @@ class MakeAjaxCommand extends Command {
 		 * Thêm class vào route.
 		 * ---
 		 */
-		$this->addClassToRoute('Ajaxs', 'ajaxs', $func, $use);
+		if (!$this->addClassToRoute('Ajaxs', 'ajaxs', $func, $use)) {
+			$this->error('Ajax action: "' . $action . '" already exists! Please try again.');
+			return 1;
+		}
 
 		// Done.
 		$this->info("Created new Ajax action: {$action}");

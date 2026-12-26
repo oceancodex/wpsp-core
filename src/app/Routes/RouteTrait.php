@@ -1869,6 +1869,10 @@ trait RouteTrait {
 			|| @preg_match($route->fullPathRegex, $requestPath)
 		) {
 			$this->request->setRouteResolver(fn() => $route);
+
+			// Route::current(), Route::currentRouteName(), Route::is() đọc từ Router chứ không đọc từ request.
+			$router = $this->funcs->_getApplication('router');
+			(function() use ($route) { $this->current = $route; })->call($router);
 		}
 	}
 

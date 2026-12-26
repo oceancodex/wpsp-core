@@ -65,7 +65,7 @@ class Apis extends BaseRoute {
 				'full_path'         => $fullPath,
 				'full_path_regex'   => $fullPathRegex,
 				'method'            => $method,
-				'callback_function' => $callback[1] ?? null,
+				'callback_function' => is_array($callback) ? ($callback[1] ?? null) : null, // Callback có thể là Closure.
 			]
 		];
 
@@ -103,7 +103,7 @@ class Apis extends BaseRoute {
 				'callback' => function(\WP_REST_Request $wpRestRequest) use ($callback, $path, $pathRegex, $fullPath, $fullPathRegex, $requestPath, $route) {
 					$this->setRouteResolver();
 
-					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['wpRestRequest' => $wpRestRequest, 'route' => $route]);
+					$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['wpRestRequest' => $wpRestRequest, 'route' => $route]);
 					$call = $this->resolveAndCall($callback, $callParams);
 
 					return $call;
