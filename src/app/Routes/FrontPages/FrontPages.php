@@ -51,8 +51,11 @@ class FrontPages extends BaseRoute {
 			/**
 			 * Middleware chặn bằng response riêng (vd: redirect('/login'),
 			 * back()->withErrors(...)) → gửi đúng response đó.
-			 * Không có response riêng → im lặng như cũ (WordPress xử lý tiếp).
+			 * Policy từ chối kèm lý do (Response::deny('...')) → 403 kèm lý do đó.
+			 * Không có cả hai → im lặng như cũ (WordPress xử lý tiếp).
 			 */
+			$this->rememberPolicyDenial($this->request);
+
 			if ($this->sendBlockedMiddlewareResponse($this->request)) {
 				exit;
 			}

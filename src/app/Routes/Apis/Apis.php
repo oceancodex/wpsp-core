@@ -138,6 +138,11 @@ class Apis extends BaseRoute {
 							]
 						);
 
+						// Policy từ chối kèm lý do (Response::deny('...')) → 403 kèm lý do đó.
+						if (!$cached[$userId]) {
+							$this->rememberPolicyDenial($this->request);
+						}
+
 						// Middleware ném exception: abort(404, '...'), AuthorizationException, ValidationException...
 						// → REST trả đúng status + message, thay vì 401 / 403 mặc định.
 						$blocked = $cached[$userId] ? null : $this->getBlockedMiddlewareResponse($this->request);

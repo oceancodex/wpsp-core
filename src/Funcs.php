@@ -1556,12 +1556,14 @@ class Funcs extends BaseInstances {
 	 *   "wpsp" không khớp "page=wpsp-lite" hay "edit.php?s=wpsp".
 	 * - Admin, route dạng "edit.php?...": phải đúng tên file trong wp-admin.
 	 * - Front: khớp từ đầu đường dẫn (sau thư mục của home_url()).
+	 * - Admin: tham số viết khác thứ tự hoặc mã hóa ký tự vẫn khớp (xem _adminRouteUris()).
 	 *
 	 * $exactEnd: URL không được có thêm tham số nào sau phần khớp.
 	 */
 	public function _matchRoutePath($fullPath, $requestUri, bool $admin = true, bool $forceRegex = false, bool $exactEnd = false): bool {
 		$fullPath = (string)$fullPath;
 		$home     = !$admin && function_exists('home_url') ? rtrim((string)parse_url(home_url(), PHP_URL_PATH), '/') : '';
+		$uris     = $admin ? $this->_adminRouteUris($fullPath, $requestUri) : [(string)$requestUri];
 
 		foreach (array_unique([$this->_regexPath($fullPath, $forceRegex), $fullPath]) as $pattern) {
 			$pattern = preg_replace('#^\^?(?:\\\\?/)*#', '', (string)$pattern);
@@ -1581,12 +1583,66 @@ class Funcs extends BaseInstances {
 				$pattern = preg_replace('#(?<!\\\\)\$$#', '', $pattern);
 			}
 
-			if (@preg_match('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', (string)$requestUri)) {
-				return true;
+			foreach ($uris as $uri) {
+				if (@preg_match('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', $uri)) {
+					return true;
+				}
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Các cách viết của một URL admin dùng để so khớp với route: URL gốc và bản viết lại đúng như PHP đọc vào $_GET.
+	 *
+	 * WordPress mở trang theo $_GET['page'], trang cha chọn tab theo $_GET['tab'], nên "?tab=users&page=wpsp",
+	 * "?page=wpsp&a=1&tab=users" và "?page=wpsp&tab=%75sers" đều mở tab của route "wpsp&tab=users". Nếu chỉ so với
+	 * URL gốc thì các URL đó không khớp route của tab, middleware của tab không chạy mà nội dung tab vẫn hiện.
+	 *
+	 * Bản viết lại: "page" đứng đầu, tới các tham số có trong route theo đúng thứ tự của route, rồi các tham số còn lại.
+	 *
+	 * @return string[] Bản nên thử trước đứng đầu.
+	 */
+	public function _adminRouteUris($fullPath, $requestUri): array {
+		$fullPath       = (string)$fullPath;
+		$requestUri     = (string)$requestUri;
+		[$path, $query] = array_pad(explode('?', explode('#', $requestUri, 2)[0], 2), 2, '');
+
+		// Máy chủ mới biết tệp nào đang chạy: "/wp-admin/%65dit.php" và "/wp-admin/edit.php/abc" đều là edit.php.
+		if ($requestUri === ($_SERVER['REQUEST_URI'] ?? null) && str_ends_with($_SERVER['SCRIPT_NAME'] ?? '', '.php')) {
+			$path = $_SERVER['SCRIPT_NAME'];
+		}
+
+		@parse_str($query, $params);
+
+		// WordPress bỏ dấu "/" ở hai đầu tên trang: "?page=/wpsp" vẫn mở trang "wpsp".
+		if (is_string($params['page'] ?? null) && function_exists('plugin_basename')) {
+			$params['page'] = plugin_basename($params['page']);
+		}
+
+		// Tham số có trong route: "tab=", "id=(?P<id>\d+)", "id(?:=(?P<id>\d+))?".
+		preg_match_all('/[?&|(:>]([\w\-]+)(?:\\\\?=|\(\?:=)/', $fullPath, $matches);
+
+		$ordered = [];
+		foreach (preg_match('#^\W*[\w\-]+\\\\?\.php#', $fullPath) ? $matches[1] : ['page', ...$matches[1]] as $name) {
+			if (array_key_exists($name, $params)) {
+				$ordered[$name] = $params[$name];
+			}
+		}
+
+		// Giải mã để so được với route, trừ ký tự làm sai cấu trúc URL (% & # + ?), ký tự điều khiển và byte không phải UTF-8.
+		$rewritten = preg_replace_callback('/(?:%(?!2[356B]|3F|[01]|7F)[0-9A-F]{2})+/', function($m) {
+			$decoded = rawurldecode($m[0]);
+			return preg_match('//u', $decoded) ? $decoded : $m[0];
+		}, http_build_query($ordered + $params, '', '&', PHP_QUERY_RFC3986));
+
+		// Tham số lặp lại ("?id=5&id=6"): PHP lấy giá trị cuối, regex lấy giá trị đầu → ưu tiên bản viết lại.
+		// Đường dẫn khác tệp đang chạy ("/wp-admin/admin.php/wpsp&id=5?page=wpsp&id=6") cũng vậy.
+		$ambiguous = substr_count($query, '&') !== substr_count($rewritten, '&') || !str_starts_with($requestUri, $path . '?');
+		$uris      = [$requestUri, $path . '?' . $rewritten];
+
+		return array_values(array_unique($ambiguous ? array_reverse($uris) : $uris));
 	}
 
 	/**

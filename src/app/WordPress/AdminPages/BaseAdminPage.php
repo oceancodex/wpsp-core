@@ -220,7 +220,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		$routeFullPath = $this->extraParams['full_path'] ?? null;
 		$forceRegex    = $this->extraParams['route']->args['force_regex'] ?? false;
 
-		if ($routeFullPath && @preg_match('#' . $this->funcs->_regexPath($routeFullPath, $forceRegex) . '#iu', $this->request->getRequestUri())) {
+		if ($routeFullPath && $this->matchedRouteUri($this->extraParams['route'] ?? null, $routeFullPath, $this->funcs->_regexPath($routeFullPath, $forceRegex), $this->request->getRequestUri()) !== null) {
 			return $routeFullPath;
 		}
 
