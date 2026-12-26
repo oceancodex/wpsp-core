@@ -2,10 +2,14 @@
 
 namespace WPSPCORE\App\Support;
 
+use Illuminate\Console\Application as ConsoleApplication;
+use Illuminate\Foundation\Console\AboutCommand;
 use Illuminate\Pagination\AbstractCursorPaginator;
 use Illuminate\Pagination\AbstractPaginator;
 use Illuminate\Pagination\PaginationState;
+use Illuminate\Queue\Queue;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\View\Component;
 
 /**
@@ -18,6 +22,9 @@ use Illuminate\View\Component;
  *   một đoạn Blade sẽ nhận tên view của plugin thứ nhất → "No hint path defined for [__components]".
  * - Paginator / CursorPaginator: trang hiện tại, đường dẫn, query string, View Factory và view mặc định.
  *   Không đổi thì phân trang của mọi plugin đều lấy view của plugin nạp sau cùng.
+ * - Danh sách do package đăng ký (xem REGISTRIES): lệnh Artisan, tệp publish, lệnh chạy kèm optimize...
+ *   Không đổi thì Artisan của plugin này nạp cả lệnh của package chỉ cài ở plugin kia (Horizon, jwt-auth...),
+ *   không tạo được lệnh đó và mọi lệnh đều lỗi, kể cả queue:work, schedule:run và Artisan::call().
  *
  * Được gọi ở WPSP::buildApplication(), WPSP::setApplication*(), WPSP::useContext() và RouteTrait::bindContainerContext().
  */
@@ -27,6 +34,20 @@ class SharedState {
 	private const PAGINATION = [
 		AbstractPaginator::class       => ['currentPathResolver', 'currentPageResolver', 'queryStringResolver', 'viewFactoryResolver', 'defaultView', 'defaultSimpleView'],
 		AbstractCursorPaginator::class => ['currentCursorResolver'],
+	];
+
+	/**
+	 * Các danh sách mà package tự thêm vào khi khởi động, cần giữ riêng cho từng plugin.
+	 * Chỉ thêm vào đây những thuộc tính có giá trị gốc là [].
+	 */
+	private const REGISTRIES = [
+		ConsoleApplication::class => ['bootstrappers'],          // ServiceProvider::commands(), Artisan::starting()
+		ServiceProvider::class    => [
+			'publishes', 'publishGroups', 'publishableMigrationPaths',      // vendor:publish
+			'optimizeCommands', 'optimizeClearCommands', 'reloadCommands',  // optimize, optimize:clear, reload
+		],
+		AboutCommand::class       => ['data', 'customDataResolvers'], // about
+		Queue::class              => ['createPayloadCallbacks'],      // Queue::createPayloadUsing()
 	];
 
 	/** Giá trị gốc của Laravel, trước khi có plugin nào thay đổi. */
@@ -90,7 +111,12 @@ class SharedState {
 	private static function capture(): array {
 		$state = [];
 
-		foreach (self::PAGINATION as $class => $properties) {
+		foreach (self::PAGINATION + self::REGISTRIES as $class => $properties) {
+			// Class chưa được nạp thì danh sách của nó chắc chắn đang trống → không nạp class chỉ để đọc.
+			if (isset(self::REGISTRIES[$class]) && !class_exists($class, false)) {
+				continue;
+			}
+
 			$reflection = new \ReflectionClass($class);
 
 			foreach ($properties as $property) {
@@ -110,6 +136,21 @@ class SharedState {
 
 			foreach ($properties as $property => $value) {
 				$reflection->setStaticPropertyValue($property, $value);
+			}
+		}
+
+		// Class chỉ được nạp sau khi lưu $state (vd: do package của plugin khác) → lúc lưu, danh sách của nó đang trống.
+		foreach (self::REGISTRIES as $class => $properties) {
+			if (isset($state[$class]) || !class_exists($class, false)) {
+				continue;
+			}
+
+			$reflection = new \ReflectionClass($class);
+
+			foreach ($properties as $property) {
+				if ($reflection->hasProperty($property)) {
+					$reflection->setStaticPropertyValue($property, []);
+				}
 			}
 		}
 	}

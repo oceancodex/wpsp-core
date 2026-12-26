@@ -19,7 +19,7 @@ class ExampleControl extends \WP_Customize_Control {
 	}*/
 
 	public function render_content() {
-		echo Funcs::view('customizers.customize_demo.controls.example-control', ['control' => $this]);
+		echo Funcs::view('customizers.{{ class_name }}.controls.example-control', ['control' => $this]);
 	}
 
 }

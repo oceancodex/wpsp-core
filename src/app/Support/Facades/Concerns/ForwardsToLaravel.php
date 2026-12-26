@@ -3,6 +3,8 @@
 namespace WPSPCORE\App\Support\Facades\Concerns;
 
 use Illuminate\Support\Facades\Facade;
+use WPSPCORE\App\Support\Facades\Artisan;
+use WPSPCORE\App\Support\Facades\Queue;
 
 /**
  * Phần gọi hàm dùng chung cho mọi facade của WPSP:
@@ -41,7 +43,9 @@ trait ForwardsToLaravel {
 
 		$instance->syncFacade();
 
-		return $instance->getFacade()?->$method(...$arguments);
+		$call = fn() => $instance->getFacade()?->$method(...$arguments);
+
+		return self::needsPluginContext($method) ? $instance->callInPluginContext($call) : $call();
 	}
 
 	/*
@@ -70,6 +74,22 @@ trait ForwardsToLaravel {
 			|| in_array(strtolower($method), self::$baseFacadeMethods, true);
 	}
 
+	/**
+	 * Artisan và Queue đọc danh sách static của Laravel (lệnh, dữ liệu kèm job), danh sách này đổi theo plugin đang chạy
+	 * (xem SharedState). Gọi ngoài route, vd trong hook của WordPress, thì phải chuyển về plugin này trước,
+	 * nếu không sẽ nhận nhầm danh sách của plugin khác.
+	 */
+	private static function needsPluginContext($method): bool {
+		// Artisan::queue() trả về PendingDispatch để gọi tiếp ->onQueue(), withContext() sẽ làm mất object này.
+		return self::class === Queue::class || (self::class === Artisan::class && strtolower($method) !== 'queue');
+	}
+
+	private function callInPluginContext(callable $call) {
+		$app = $this->funcs->_getApplication();
+
+		return !$app || Facade::getFacadeApplication() === $app ? $call() : $this->funcs->_getWPSP()->withContext($call);
+	}
+
 	private function callLaravelFacade($method, array $arguments) {
 		$app = $this->funcs->_getApplication();
 		if (!$app) {
@@ -84,7 +104,7 @@ trait ForwardsToLaravel {
 		};
 
 		try {
-			return Facade::getFacadeApplication() === $app ? $call() : $this->funcs->_getWPSP()->withContext($call);
+			return $this->callInPluginContext($call);
 		}
 		finally {
 			$this->facadeApp = null; // Service có thể vừa bị thay bằng bản fake/mock.

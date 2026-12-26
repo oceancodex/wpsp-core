@@ -3,6 +3,7 @@
 namespace WPSPCORE;
 
 use Illuminate\Auth\AuthManager;
+use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
@@ -23,6 +24,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Foundation\Exceptions\Renderer\Listener as ExceptionRendererListener;
 use Illuminate\Process\Factory as ProcessFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
@@ -71,7 +73,7 @@ abstract class WPSP extends BaseInstances {
 
 		$this->application->boot();
 
-		// Ghi nhớ thiết lập phân trang của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
+		// Ghi nhớ các giá trị static (phân trang, lệnh Artisan...) của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
 		SharedState::remember($this->application);
 
 		if ($handleRequest) {
@@ -92,14 +94,14 @@ abstract class WPSP extends BaseInstances {
 
 		$this->application->boot();
 
-		// Ghi nhớ thiết lập phân trang của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
+		// Ghi nhớ các giá trị static (phân trang, lệnh Artisan...) của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
 		SharedState::remember($this->application);
 
 		return $this->application;
 	}
 
 	public function buildApplication($basePath): void {
-		// Không thừa hưởng thiết lập phân trang (vd: Paginator::useBootstrap()) của plugin WPSP nạp trước.
+		// Không thừa hưởng giá trị static (vd: Paginator::useBootstrap(), lệnh Artisan của package) của plugin WPSP nạp trước.
 		SharedState::booting();
 
 		// Plugin không bắt buộc có routes/original/.
@@ -117,6 +119,35 @@ abstract class WPSP extends BaseInstances {
 			->withProviders($this->getConfig('providers'))
 			->withCommands($this->getCustomCommands())
 			->create();
+
+		$this->loadBroadcastChannels($routes('channels.php'));
+	}
+
+	/**
+	 * Nạp routes/original/channels.php (kênh private, presence) và route /broadcasting/auth.
+	 *
+	 * Không dùng withRouting(channels: ...): khi đó Laravel tạo kết nối broadcast ở MỌI request, nên chỉ cần thiếu khoá
+	 * trong .env (vd: REVERB_APP_KEY) hoặc đã gỡ laravel/reverb là mọi trang đều Fatal error.
+	 * Ở đây chỉ nạp khi có nơi thật sự dùng tới broadcast; lỗi thì ghi log, phần còn lại của plugin vẫn chạy.
+	 */
+	protected function loadBroadcastChannels(?string $channels): void {
+		if (!$channels) {
+			return;
+		}
+
+		$this->application->afterResolving(BroadcastManager::class, function() use ($channels) {
+			try {
+				require $channels;
+			}
+			catch (\Throwable $e) {
+				report($e);
+			}
+		});
+
+		// Route xác thực kênh: chỉ cần khi Laravel Echo gọi tới, hoặc khi chạy Artisan (route:list, route:cache).
+		if ($this->application->runningInConsole() || str_contains($_SERVER['REQUEST_URI'] ?? '', 'broadcasting/')) {
+			$this->application->booted(fn() => Broadcast::routes());
+		}
 	}
 
 	/*
@@ -389,7 +420,7 @@ abstract class WPSP extends BaseInstances {
 	}
 
 	private function useContext($container, $facadeApp, $resolver, $events): void {
-		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator) sang plugin sắp chạy.
+		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator, lệnh Artisan...) sang plugin sắp chạy.
 		SharedState::switch(Facade::getFacadeApplication(), $facadeApp);
 
 		if (Facade::getFacadeApplication() !== $facadeApp) {

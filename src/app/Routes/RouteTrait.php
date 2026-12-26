@@ -2361,7 +2361,7 @@ trait RouteTrait {
 			return;
 		}
 
-		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator) sang plugin sắp chạy.
+		// Đổi các giá trị static dùng chung của Laravel (Blade Component, Paginator, lệnh Artisan...) sang plugin sắp chạy.
 		SharedState::switch(Facade::getFacadeApplication(), $container);
 
 		if (Facade::getFacadeApplication() !== $container) {

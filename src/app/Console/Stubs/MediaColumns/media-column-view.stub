@@ -44,12 +44,12 @@ class {{ class_name }} extends BaseMediaColumn {
 
 		$orderby = $query->query_vars['orderby'] ?? null;
 
-		if ($orderby === 'custom_column') {
+		if ($orderby === $this->column_name) {
 			// Sort theo meta key.
 //			$query->query_vars['meta_key'] = 'icon';
 //			$query->query_vars['orderby'] = 'meta_value';
 
-			$query->query_vars['orderby'] = 'term_id';
+			$query->query_vars['orderby'] = 'ID'; // WP_Query (attachment) không có cột term_id.
 		}
 	}
 
