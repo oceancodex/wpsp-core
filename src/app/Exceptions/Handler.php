@@ -3,7 +3,10 @@
 namespace WPSPCORE\App\Exceptions;
 
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -37,10 +40,32 @@ class Handler extends BaseInstances {
 	 */
 
 	public function render(\Throwable $e) {
+		// REST API đã gửi sẵn "Content-Type: application/json": trang lỗi HTML phải ghi đè, nếu không trình duyệt hiện mã nguồn.
+		if (!headers_sent() && !$this->expectsJson()) {
+			header('Content-Type: text/html; charset=UTF-8');
+		}
+
 		// Kiểm tra xem exception có method render() không
 		if (method_exists($e, 'render')) {
 			try {
-				$result = $e->render();
+				// Mã lỗi mặc định, render() có thể gửi mã khác. Không gửi trước thì trang lỗi mang mã 200.
+				status_header(static::statusCodeOf($e));
+
+				$app     = $this->funcs->_getApplication();
+				$request = $app && $app->bound('request') ? $app->make('request') : Request::capture();
+				$result  = $e->render($request);
+
+				// Giống Laravel: render() có thể trả về response hoặc mảng (JSON).
+				if ($result instanceof Response || $result instanceof Responsable || is_array($result)) {
+					$response = Router::toResponse($request, $result);
+
+					if (is_array($result)) {
+						$response->setStatusCode(static::statusCodeOf($e));
+					}
+
+					$response->send(false);
+					exit;
+				}
 
 				// Nếu render() trả về giá trị hoặc đã echo, return
 				if ($result !== null) {
@@ -179,8 +204,17 @@ class Handler extends BaseInstances {
 		return match (true) {
 			$e instanceof HttpExceptionInterface => $e->getStatusCode(),
 			$e instanceof ValidationException    => $e->status,
-			default                              => 500,
+			default                              => static::ownStatusCodeOf($e) ?? 500,
 		};
+	}
+
+	/**
+	 * Mã lỗi (4xx, 5xx) mà exception của plugin tự khai báo bằng getStatusCode() hoặc public $statusCode.
+	 */
+	protected static function ownStatusCodeOf(\Throwable $e): ?int {
+		$status = method_exists($e, 'getStatusCode') ? $e->getStatusCode() : ($e->statusCode ?? null);
+
+		return is_numeric($status) && $status >= 400 && $status < 600 ? (int)$status : null;
 	}
 
 	public function fallbackException(\Throwable $e) {
@@ -228,6 +262,11 @@ class Handler extends BaseInstances {
 				// Nếu quá trình render lỗi bằng Blade gặp trục trặc (như lỗi "No hint path"),
 				// âm thầm fallback xuống cơ chế an toàn tiếp theo dưới đây
 			}
+		}
+
+		// Tắt debug: report() không ghi log và trang lỗi không nêu nguyên nhân → ghi log tại đây, nếu không lỗi bị mất dấu.
+		if (!$this->funcs->_config('app.debug')) {
+			error_log('Uncaught ' . $e);
 		}
 
 		// 2) Nếu tồn tại handler trước đó của WordPress/Plugin khác thì gọi lại.

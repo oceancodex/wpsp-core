@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\ViewException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
@@ -1990,6 +1991,16 @@ trait RouteTrait {
 		catch (AuthorizationException $e) {
 			$this->renderByPluginHandler($e);
 		}
+		catch (\Throwable $e) {
+			// Exception tự có trang lỗi riêng, vd: các class trong App\Exceptions của plugin.
+			$renderable = $this->renderableException($e);
+
+			if ($renderable !== null) {
+				$this->renderByPluginHandler($renderable);
+			}
+
+			throw $e;
+		}
 	}
 
 	/**
@@ -2553,6 +2564,24 @@ trait RouteTrait {
 	protected function sendResponseAndExit(Response $response): never {
 		$response->send(...$this->responseSendArgs($response));
 		exit;
+	}
+
+	/**
+	 * Exception có method render() (giống Laravel), hoặc null nếu không có.
+	 *
+	 * - Lỗi trong view Blade được bọc bằng ViewException → lấy lỗi gốc.
+	 * - Cron và dòng lệnh không có trang nào để hiện → null, để lỗi được ném lại và ghi log như bình thường.
+	 */
+	protected function renderableException(\Throwable $e): ?\Throwable {
+		if (PHP_SAPI === 'cli' || (function_exists('wp_doing_cron') && wp_doing_cron())) {
+			return null;
+		}
+
+		while ($e instanceof ViewException) {
+			$e = $e->getPrevious();
+		}
+
+		return $e !== null && method_exists($e, 'render') ? $e : null;
 	}
 
 	/**
