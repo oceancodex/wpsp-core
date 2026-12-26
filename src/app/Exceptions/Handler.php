@@ -15,6 +15,7 @@ use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Exceptions\Renderer as WPSPRenderer;
 use WPSPCORE\App\Routes\RouteManager;
@@ -45,6 +46,8 @@ class Handler extends BaseInstances {
 	 */
 
 	public function render(\Throwable $e) {
+		$e = static::prepareException($e);
+
 		// REST API đã gửi sẵn "Content-Type: application/json": trang lỗi HTML phải ghi đè, nếu không trình duyệt hiện mã nguồn.
 		if (!headers_sent() && !$this->expectsJson()) {
 			header('Content-Type: text/html; charset=UTF-8');
@@ -239,6 +242,17 @@ class Handler extends BaseInstances {
 			$e instanceof TokenMismatchException  => 419,
 			default                               => static::ownStatusCodeOf($e) ?? 500,
 		});
+	}
+
+	/**
+	 * Policy từ chối kèm mã riêng (denyAsNotFound(), denyWithStatus()) → lỗi HTTP với mã đó, giống Laravel.
+	 *
+	 * Không dùng message mặc định "This action is unauthorized.": lỗi 404 dùng để giấu việc nội dung có tồn tại.
+	 */
+	public static function prepareException(\Throwable $e): \Throwable {
+		return $e instanceof AuthorizationException && $e->hasStatus()
+			? new HttpException($e->status(), $e->response()?->message() ?: '', $e)
+			: $e;
 	}
 
 	/**

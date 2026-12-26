@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Facade;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\ViewException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Database\OptionModel;
@@ -453,6 +454,7 @@ trait RouteTrait {
 			return false;
 		}
 		catch (\Throwable $e) {
+			$e      = ExceptionHandler::prepareException($e);
 			$status = $this->blockingExceptionStatus($e);
 
 			if ($status === null) {
@@ -461,7 +463,7 @@ trait RouteTrait {
 
 			// Trang lỗi có thể không bao giờ được gửi (xem dưới) → lỗi 5xx phải ghi log ngay.
 			if ($status >= 500 && !$e instanceof HttpExceptionInterface) {
-				$this->reportByPluginHandler($e);
+				$this->reportException($e);
 			}
 
 			// abort(), $this->authorize()... trong middleware = chặn route này. Không dừng request tại đây, vì middleware
@@ -624,9 +626,14 @@ trait RouteTrait {
 			}
 		}
 
-		[$allowed, $message] = $this->authorizeAbility($ability, $arguments, $request);
+		[$allowed, $message, $status] = $this->authorizeAbility($ability, $arguments, $request);
 
 		if (!$allowed) {
+			// Policy từ chối bằng denyAsNotFound() / denyWithStatus() → trang lỗi mang đúng mã đó thay vì 403.
+			if ($status !== null) {
+				$this->rememberBlockedMiddlewareResponse($request, new HttpException($status, (string)$message));
+			}
+
 			// WP_DEBUG + Gate từ chối mà không có message (thường là Gate không gọi tới Policy):
 			// tự chẩn đoán để biết vì sao (user, đối số, Policy...).
 			if (!$message && defined('WP_DEBUG') && WP_DEBUG) {
@@ -790,7 +797,7 @@ trait RouteTrait {
 	 *   nhưng thêm gợi ý cách sửa vào đầu message (lỗi gốc giữ ở getPrevious()).
 	 * - Production: ghi error_log, từ chối với message chung.
 	 *
-	 * @return array{0: bool, 1: ?string}
+	 * @return array{0: bool, 1: ?string, 2: ?int}
 	 */
 	protected function handleAuthorizationError(\Throwable $e, string $ability, array $arguments = []): array {
 		if (defined('WP_DEBUG') && WP_DEBUG) {
@@ -809,7 +816,7 @@ trait RouteTrait {
 
 		error_log(sprintf('[%s] can:%s error while calling Gate / Policy: %s in %s:%d', static::class, $ability, $e->getMessage(), $e->getFile(), $e->getLine()));
 
-		return [false, null];
+		return [false, null, null];
 	}
 
 	/**
@@ -2394,7 +2401,7 @@ trait RouteTrait {
 	 * → WP_DEBUG: ném lại để thấy ngay (giống Laravel trả 500).
 	 * → Production: từ chối + error_log để không lộ chi tiết.
 	 *
-	 * @return array{0: bool, 1: ?string} [được phép?, message]
+	 * @return array{0: bool, 1: ?string, 2: ?int} [được phép?, message, mã HTTP Policy yêu cầu]
 	 */
 	protected function authorizeAbility(string $ability, array $arguments, $request): array {
 		try {
@@ -2407,7 +2414,7 @@ trait RouteTrait {
 			}
 			catch (\Illuminate\Auth\Access\AuthorizationException $e) {
 				$response = $e->toResponse();
-				return [$response->allowed(), $response->message()];
+				return [$response->allowed(), $response->message(), $response->status()];
 			}
 
 			if ($result === null && $this->capabilityFallbackEnabled()) {
@@ -2416,16 +2423,18 @@ trait RouteTrait {
 
 			// Phần còn lại giống Gate::inspect().
 			if ($result instanceof \Illuminate\Auth\Access\Response) {
-				return [$result->allowed(), $result->message()];
+				return [$result->allowed(), $result->message(), $result->status()];
 			}
 
 			if ($result) {
-				return [true, null];
+				return [true, null, null];
 			}
 
 			$denial = (fn() => $this->defaultDenialResponse ?? null)->call($gate);
 
-			return [false, $denial instanceof \Illuminate\Auth\Access\Response ? $denial->message() : null];
+			return $denial instanceof \Illuminate\Auth\Access\Response
+				? [false, $denial->message(), $denial->status()]
+				: [false, null, null];
 		}
 		catch (\Throwable $e) {
 			return $this->handleAuthorizationError($e, $ability, $arguments);
@@ -2443,10 +2452,10 @@ trait RouteTrait {
 	/**
 	 * Kiểm tra bằng user_can() của WordPress với user WordPress đang đăng nhập (xem CapabilityFallback).
 	 *
-	 * @return array{0: bool, 1: ?string}
+	 * @return array{0: bool, 1: ?string, 2: ?int}
 	 */
 	protected function authorizeCapability(string $ability, array $arguments = []): array {
-		return [CapabilityFallback::check($ability, $arguments), null];
+		return [CapabilityFallback::check($ability, $arguments), null, null];
 	}
 
 	/**
@@ -2630,7 +2639,10 @@ trait RouteTrait {
 		exit;
 	}
 
-	protected function reportByPluginHandler(\Throwable $e): void {
+	/**
+	 * Ghi log lỗi của route mà không dừng request.
+	 */
+	protected function reportException(\Throwable $e): void {
 		$this->pluginExceptionHandler()?->report($e);
 	}
 

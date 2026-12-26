@@ -294,7 +294,15 @@ class AdminPages extends BaseRoute {
 				}
 			}
 		}
-		catch (\Exception $e) {}
+		catch (\Exception $e) {
+			// Đang mở đúng trang này: nuốt lỗi thì trang cha có cùng "page" vẫn hiện, như thể middleware đã cho qua.
+			if ($request->get('page') == $fullPath || $this->funcs->_matchRoutePath($fullPath, $requestPath)) {
+				throw $e;
+			}
+
+			// Trang khác trong menu: chỉ bỏ trang đó, không làm hỏng cả wp-admin.
+			$this->reportException($e);
+		}
 	}
 
 

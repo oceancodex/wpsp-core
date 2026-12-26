@@ -157,6 +157,9 @@ class Apis extends BaseRoute {
 
 							$cached[$userId] = new \WP_Error('rest_http_' . $status, $message ?: get_status_header_desc($status), $data);
 						}
+						elseif ($blocked !== null) {
+							$cached[$userId] = $this->blockedResponseError($blocked);
+						}
 
 						$results[$wpRestRequest] = $cached;
 					}
@@ -166,6 +169,45 @@ class Apis extends BaseRoute {
 			],
 			true
 		);
+	}
+
+	/**
+	 * Middleware chặn bằng response riêng, vd: response()->json([...], 401), redirect(...) → client nhận đúng response đó.
+	 *
+	 * permission_callback chỉ báo từ chối được bằng WP_Error, và WordPress còn gọi nó sau khi đã xử lý xong request
+	 * (rest_send_allow_header) → không gửi response ngay tại đây mà đợi tới lúc WordPress in kết quả ra.
+	 * Request nội bộ (rest_do_request(), batch/v1) không in gì ra nên nhận WP_Error cùng mã lỗi.
+	 */
+	protected function blockedResponseError($response): \WP_Error {
+		$status = $this->getResponseStatusCode($response);
+		$status = $status >= 400 ? $status : rest_authorization_required_code(); // Redirect không phải mã lỗi.
+		$error  = new \WP_Error('rest_http_' . $status, get_status_header_desc($status), ['status' => $status]);
+
+		add_filter('rest_request_after_callbacks', function($result, $handler, $wpRestRequest) use ($error, $response) {
+			if ($result === $error) {
+				// Priority 100: sau khi WordPress và plugin khác đã gửi xong header (CORS...).
+				add_filter('rest_pre_serve_request', function($served, $restResponse, $servedRequest) use ($wpRestRequest, $response) {
+					if ($served || $servedRequest !== $wpRestRequest) {
+						return $served;
+					}
+
+					// Response không khai báo Content-Type là HTML, trong khi WordPress đã gửi sẵn Content-Type JSON.
+					$this->sendHeaders(['Content-Type' => 'text/html; charset=UTF-8']);
+					$this->requestStash($this->request, $this->blockedMiddlewareResponseKey(), $response);
+
+					if ($this->sendBlockedMiddlewareResponse($this->request)) {
+						return true;
+					}
+
+					$this->sendHeaders(['Content-Type' => 'application/json; charset=UTF-8']);
+					return false;
+				}, 100, 3);
+			}
+
+			return $result;
+		}, 10, 3);
+
+		return $error;
 	}
 
 }
