@@ -19,7 +19,7 @@
 			@endforeach
     </div>
 </div>
-<x-laravel-exceptions-renderer::routing-parameter :routeParameters="$routing['parameters']" :routing="$routing" :routingIdx="$idx" :routingIteration="$loop->iteration"/>
+<x-laravel-exceptions-renderer::routing-parameter :routeParameters="$routing['parameters'] ?? null" :routing="$routing" :routingIdx="$idx" :routingIteration="$loop->iteration"/>
 @empty
 	<x-laravel-exceptions-renderer::empty-state message="No routing context" />
 @endforelse

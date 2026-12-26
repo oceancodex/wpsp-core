@@ -1270,6 +1270,13 @@ class Funcs extends BaseInstances {
 			return true;
 		}
 
+		// REST API: curl, webhook, ứng dụng di động thường không gửi Accept: application/json nhưng vẫn cần JSON.
+		// Riêng form HTML gửi thẳng tới REST (đăng nhập, đăng ký...) có Accept: text/html do trình duyệt tự gửi
+		// → không phải JSON, để controller chuyển trang và lỗi hiện thành trang có nút quay lại.
+		if (function_exists('wp_is_serving_rest_request') && wp_is_serving_rest_request() && stripos($accept, 'text/html') === false) {
+			return true;
+		}
+
 		return false;
 	}
 

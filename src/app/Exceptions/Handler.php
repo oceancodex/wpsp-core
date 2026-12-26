@@ -105,8 +105,15 @@ class Handler extends BaseInstances {
 		return $this->funcs->_expectsJson();
 	}
 
+	/**
+	 * Lỗi phải trả về dạng JSON: client yêu cầu JSON, hoặc đang ở trong REST API (luôn là JSON).
+	 */
+	protected function shouldReturnJson(): bool {
+		return $this->expectsJson() || (function_exists('wp_is_serving_rest_request') && wp_is_serving_rest_request());
+	}
+
 	public function prepareResponse(\Throwable $e) {
-		if ($this->expectsJson()) {
+		if ($this->shouldReturnJson()) {
 			$this->prepareJsonResponse($e);
 			exit;
 		}
@@ -143,10 +150,14 @@ class Handler extends BaseInstances {
 			$data['exception'] = get_class($e);
 			$data['file']      = $e->getFile();
 			$data['line']      = $e->getLine();
-			$data['trace']     = $e->getTrace();
+			// Bỏ tham số của từng hàm (giống Laravel): có thể chứa mật khẩu, hoặc object lồng nhau làm hỏng JSON.
+			$data['trace'] = array_map(fn($frame) => array_diff_key($frame, ['args' => null]), $e->getTrace());
 		}
 
-		wp_send_json($data, 500);
+		// wp_send_json() cảnh báo khi được gọi trong REST API, và cảnh báo đó in ra trước JSON. Request kết thúc ở đây nên tắt luôn.
+		add_filter('doing_it_wrong_trigger_error', '__return_false');
+
+		wp_send_json($data, static::statusCodeOf($e));
 		exit;
 	}
 
@@ -183,6 +194,11 @@ class Handler extends BaseInstances {
 			Facade::setFacadeApplication($app);
 			Model::setConnectionResolver($app['db']);
 			Model::setEventDispatcher($app['events']);
+
+			// JavaScript và client API không đọc được trang lỗi HTML.
+			if ($this->shouldReturnJson()) {
+				$this->prepareJsonResponse($e);
+			}
 
 			try {
 				$currentPluginPath = $this->funcs->_getPluginDirPathFromPath($e->getFile());
