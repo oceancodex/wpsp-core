@@ -173,7 +173,7 @@ class Migration extends BaseInstances {
 
 			$artisan->call('migrate', $params);
 
-			return ['success' => true, 'data' => null, 'message' => 'Migrate database' . ($seed ? ' and seeding data ' : '') . 'successfully!'];
+			return ['success' => true, 'data' => null, 'message' => 'Migrate database' . ($seed ? ' and seeding data' : '') . ' successfully!'];
 		}
 		catch (\Throwable $e) {
 			return ['success' => false, 'data' => null, 'message' => $e->getMessage()];
