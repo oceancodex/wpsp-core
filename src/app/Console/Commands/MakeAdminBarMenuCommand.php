@@ -53,7 +53,7 @@ class MakeAdminBarMenuCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $name);
-		$parent    = $parent ?? $this->option('parent') ?: null;
+		$parent    = $this->validateOption($parent ?? $this->option('parent') ?: null, 'parent');
 		$parent    = $parent ? "'$parent'" : "''";
 
 		// Kiểm tra tồn tại.

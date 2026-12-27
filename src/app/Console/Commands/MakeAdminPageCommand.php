@@ -55,7 +55,7 @@ class MakeAdminPageCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className  = preg_replace('/[^A-Za-z0-9_]/', '_', $path);
-		$parent     = $parent ?? $this->option('parent') ?: null;
+		$parent     = $this->validateOption($parent ?? $this->option('parent') ?: null, 'parent', '?=&'); // Vd: edit.php?post_type=page
 		$child      = $parent ? 'true' : 'false';
 		$parent     = $parent ? "'$parent'" : 'null';
 		$createView = $createView ?? $this->option('view') ?: false;

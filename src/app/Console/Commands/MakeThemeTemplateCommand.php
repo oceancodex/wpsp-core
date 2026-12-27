@@ -52,7 +52,7 @@ class MakeThemeTemplateCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $name);
-		$postType  = $postType ?? $this->option('post-type') ?: 'page';
+		$postType  = $this->validateOption($postType ?? $this->option('post-type') ?: 'page', 'post type');
 
 		// Kiểm tra tồn tại.
 		$classPath = $mainPath . '/app/WordPress/ThemeTemplates/' . $className . '.php';

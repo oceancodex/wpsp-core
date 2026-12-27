@@ -60,8 +60,8 @@ class MakeRewriteFrontPageCommand extends Command {
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className           = preg_replace('/[^A-Za-z0-9_]/', '_', $path);
 		$method              = $this->validateMethod($method ?? $this->option('method'));
-		$rewritePagePostType = $rewritePagePostType ?? $this->option('post-type') ?: 'page';
-		$rewritePageSlug     = $rewritePageSlug ?? $this->option('page-slug') ?: 'rewrite-front-pages';
+		$rewritePagePostType = $this->validateOption($rewritePagePostType ?? $this->option('post-type') ?: 'page', 'post type');
+		$rewritePageSlug     = $this->validateOption($rewritePageSlug ?? $this->option('page-slug') ?: 'rewrite-front-pages', 'page slug');
 		$useTemplate         = $useTemplate ?? $this->option('template') ?: false;
 
 		// Kiểm tra tồn tại.

@@ -113,6 +113,20 @@ trait CommandsTrait {
 		return $name;
 	}
 
+	/**
+	 * Giá trị của các tuỳ chọn --namespace, --ver, --parent... được ghi vào giữa hai dấu nháy trong tệp PHP: có dấu nháy thì
+	 * tệp sai cú pháp, làm sập cả site lẫn artisan. Trả về chính giá trị đó, để trống vẫn hợp lệ.
+	 *
+	 * @param string $extraCharacters Các ký tự được phép thêm, vd: "?=&" cho "edit.php?post_type=page".
+	 */
+	public function validateOption($value, $inputName, $extraCharacters = '') {
+		if (preg_match('/[^A-Za-z0-9_.\/' . preg_quote($extraCharacters, '/') . '-]/', (string)$value)) {
+			$allowed = implode(', ', str_split('_-./' . $extraCharacters));
+			$this->fail('The ' . $inputName . ': "' . $value . '" is invalid! Allow characters: A-Z, a-z, 0-9, ' . $allowed);
+		}
+		return $value;
+	}
+
 	/*
 	 *
 	 */

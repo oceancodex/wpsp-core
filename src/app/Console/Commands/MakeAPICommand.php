@@ -56,8 +56,8 @@ class MakeAPICommand extends Command {
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $path);
 		$method    = $this->validateMethod($method ?? $this->option('method'));
-		$namespace = $namespace ?? $this->option('namespace') ?: null;
-		$version   = $version ?? $this->option('ver') ?: null;
+		$namespace = $this->validateOption($namespace ?? $this->option('namespace') ?: null, 'namespace');
+		$version   = $this->validateOption($version ?? $this->option('ver') ?: null, 'version');
 
 		/**
 		 * ---
