@@ -168,6 +168,11 @@ class RouteRemapCommand extends Command {
 				return 'activated';
 			}
 
+			if (!function_exists('is_plugin_active')) {
+				$this->error('WordPress could not be loaded. Check the database connection in wp-config.php or .env.');
+				return false;
+			}
+
 			$this->warn('Loading WordPress...');
 
 			if (is_plugin_active($pluginSlug)) {

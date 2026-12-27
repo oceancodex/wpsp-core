@@ -485,7 +485,7 @@ abstract class BaseAdminPage extends BaseInstances {
 		$regex = str_starts_with($pattern, '/') ? $pattern : '/' . $this->funcs->_regexPath($pattern) . '/iu';
 
 		foreach ($this->funcs->_adminRouteUris($pattern, $currentRequest) as $uri) {
-			if (@preg_match($regex, $uri)) {
+			if ($this->funcs->_pregMatch($regex, $uri)) {
 				return true;
 			}
 		}

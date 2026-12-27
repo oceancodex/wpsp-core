@@ -312,7 +312,11 @@ class Funcs extends BaseInstances {
 	}
 
 	public function _getSitePath($appendPath = null) {
-		if (defined('WP_CONTENT_DIR')) {
+		// Thư mục wp-content có thể được đổi tên hoặc dời đi nơi khác, nên không suy ra từ nó khi đã có ABSPATH.
+		if (defined('ABSPATH')) {
+			$path = ABSPATH;
+		}
+		elseif (defined('WP_CONTENT_DIR')) {
 			$path = WP_CONTENT_DIR;
 			$path = preg_replace('/wp-content$/iu', '', $path);
 		}
@@ -403,7 +407,7 @@ class Funcs extends BaseInstances {
 	public function _getMainUrl() {
 		try {
 			if (!function_exists('plugin_dir_url')) {
-				require($this->_getSitePath() . '/wp-admin/includes/plugin.php');
+				require_once($this->_getSitePath() . '/wp-admin/includes/plugin.php');
 			}
 			$url = rtrim(plugin_dir_url($this->_getMainFilePath()), '/\\');
 
@@ -426,7 +430,7 @@ class Funcs extends BaseInstances {
 
 	public function _getPluginData() {
 		if (!function_exists('get_plugin_data')) {
-			require($this->_getSitePath() . '/wp-admin/includes/plugin.php');
+			require_once($this->_getSitePath() . '/wp-admin/includes/plugin.php');
 		}
 		return get_plugin_data($this->_getMainFilePath());
 	}
@@ -665,7 +669,7 @@ class Funcs extends BaseInstances {
 						}
 					}
 					elseif ($operator == 'contains') {
-						if (isset($item[$key]) && @preg_match('/' . $value . '/iu', $item[$key])) {
+						if (isset($item[$key]) && $this->_pregMatch('/' . $value . '/iu', $item[$key])) {
 							if ($single) {
 								$result = $item;
 								break;
@@ -773,6 +777,11 @@ class Funcs extends BaseInstances {
 	public function _getWPConfig($file = null) {
 		if (!$file) {
 			$file = $this->_getSitePath() . '/wp-config.php';
+
+			// WordPress nằm trong thư mục riêng (vd: "web/wp" của Bedrock): wp-config.php ở cạnh thư mục nội dung.
+			if (!file_exists($file)) {
+				$file = dirname($this->_getMainPath(), 3) . '/wp-config.php';
+			}
 		}
 
 		if (!file_exists($file)) {
@@ -835,6 +844,11 @@ class Funcs extends BaseInstances {
 		// $table_prefix là biến, không phải define(): đọc riêng để biết tiền tố bảng khi WordPress chưa được nạp.
 		if (preg_match('/^\s*\$table_prefix\s*=\s*([\'"])(\w*)\1\s*;/m', file_get_contents($file), $matches)) {
 			$defines['table_prefix'] = $matches[2];
+		}
+
+		// Giá trị không được ghi thẳng trong tệp: phải chạy tệp mới biết. Hàm này chỉ có trong artisan (xem ArtisanHelpers.php).
+		if (function_exists('runWPConfig') && !isset($defines['DB_NAME'], $defines['DB_USER'], $defines['DB_PASSWORD'], $defines['DB_HOST'])) {
+			$defines = runWPConfig($file) + $defines;
 		}
 
 		return $defines;
@@ -1587,6 +1601,22 @@ class Funcs extends BaseInstances {
 		return $slug;
 	}
 
+	/**
+	 * preg_match() với mẫu do người dùng khai báo: mẫu không hợp lệ thì coi như không khớp, không báo lỗi.
+	 *
+	 * Không dùng "@": Query Monitor vẫn ghi lại lỗi bị "@" ẩn đi và gửi kèm trong header của admin-ajax, REST.\
+	 * Header quá dài thì Nginx trả về lỗi 502.
+	 */
+	public function _pregMatch($pattern, $subject, &$matches = null): bool {
+		set_error_handler(static fn() => true);
+		try {
+			return (bool)preg_match($pattern, $subject, $matches);
+		}
+		finally {
+			restore_error_handler();
+		}
+	}
+
 	public function _regexPath($pattern, $forceRegex = false, $pregQuote = true, $delimiter = '/') {
 		// Nếu chứa ký tự escaped slash -> đang là regex thật -> trả về nguyên
 		if (str_contains($pattern, '\\') || $forceRegex) {
@@ -1662,7 +1692,7 @@ class Funcs extends BaseInstances {
 			}
 
 			foreach ($uris as $uri) {
-				if (@preg_match('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', $uri)) {
+				if ($this->_pregMatch('#' . $left . '(?:' . $pattern . ')' . $right . '#iu', $uri)) {
 					return true;
 				}
 			}

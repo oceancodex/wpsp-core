@@ -4,6 +4,8 @@ namespace WPSPCORE;
 
 use WPSPCORE\App\Traits\BaseInstancesTrait;
 
+// Cho phép gán thuộc tính chưa khai báo ở mọi class con: PHP 8.2 trở lên báo Deprecated, PHP 9 sẽ là lỗi.
+#[\AllowDynamicProperties]
 abstract class BaseInstances {
 
 	use BaseInstancesTrait;

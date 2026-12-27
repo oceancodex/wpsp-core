@@ -128,7 +128,7 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 			 */
 			$matched = false;
 			foreach ($this->requestPathCandidates($fullPath, $requestPath) as $candidate) {
-				if (@preg_match('#' . $regexPath . '#u', $candidate, $matches) || @preg_match('#' . $fullPathEx . '#', $candidate, $matches)) {
+				if ($this->funcs->_pregMatch('#' . $regexPath . '#u', $candidate, $matches) || $this->funcs->_pregMatch('#' . $fullPathEx . '#', $candidate, $matches)) {
 					$matched     = true;
 					$requestPath = $candidate;
 					break;

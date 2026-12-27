@@ -119,7 +119,7 @@ abstract class BaseFrontPage extends BaseInstances {
 
 		foreach (array_unique([$requestPath, $pathOnly]) as $subject) {
 			foreach ([$regexPath, $fullPathEx] as $regex) {
-				if (@preg_match('/' . $regex . '/iu', $subject)) {
+				if ($this->funcs->_pregMatch('/' . $regex . '/iu', $subject)) {
 					return true;
 				}
 			}

@@ -761,7 +761,7 @@ trait RouteTrait {
 		$isAdminPage = $route instanceof RouteData && $route->type === 'AdminPages';
 
 		foreach ($isAdminPage ? $this->funcs->_adminRouteUris($fullPath, $requestPath) : [(string)$requestPath] as $uri) {
-			if (@preg_match('#' . $regexPath . '#iu', $uri, $matches) || @preg_match('#' . $fullPath . '#iu', $uri, $matches)) {
+			if ($this->funcs->_pregMatch('#' . $regexPath . '#iu', $uri, $matches) || $this->funcs->_pregMatch('#' . $fullPath . '#iu', $uri, $matches)) {
 				return $uri;
 			}
 		}
@@ -1925,9 +1925,9 @@ trait RouteTrait {
 		}
 
 		if (
-			@preg_match('/' . $route->fullPathRegex . '/iu', $requestPath)
-			|| @preg_match('/' . $fullPath . '/iu', $requestPath)
-			|| @preg_match($route->fullPathRegex, $requestPath)
+			$this->funcs->_pregMatch('/' . $route->fullPathRegex . '/iu', $requestPath)
+			|| $this->funcs->_pregMatch('/' . $fullPath . '/iu', $requestPath)
+			|| $this->funcs->_pregMatch($route->fullPathRegex, $requestPath)
 		) {
 			$this->request->setRouteResolver(fn() => $route);
 
