@@ -8,13 +8,16 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint as LaravelBlueprint;
 use Illuminate\Foundation\Events\PublishingStubs;
 use Illuminate\Foundation\Events\VendorTagPublished;
 use Illuminate\Support\ServiceProvider;
 use WPSPCORE\App\Auth\WordPressGuard;
 use WPSPCORE\App\Cache\WordPressDrivers;
 use WPSPCORE\App\Console\Commands\Extends\ModelMakeCommand;
+use WPSPCORE\App\Database\Blueprint;
 use WPSPCORE\App\Database\FactoryResolver;
+use WPSPCORE\App\Database\PackageMigrations;
 use WPSPCORE\App\Routes\PackageRoutes;
 use WPSPCORE\App\View\PhpEngine;
 
@@ -44,6 +47,14 @@ class AppServiceProvider extends ServiceProvider {
 		$this->callAfterResolving('blade.compiler', fn($blade) => $blade->prepareStringsForCompilationUsing(
 			fn($value) => preg_replace('/(?<![\w\\\\>:$])__\s*\(/', '\\WPSPCORE\\App\\View\\Translation::get(', $value)
 		));
+
+		// Rút gọn tên index dài quá 64 ký tự.
+		$this->app->bind(LaravelBlueprint::class, Blueprint::class);
+
+		// Migration mà package chỉ khai báo khi chạy dòng lệnh.
+		if (!$this->app->runningInConsole()) {
+			$this->callAfterResolving('migrator', fn($migrator) => PackageMigrations::load($this->app, $migrator));
+		}
 
 		$this->useLivewireNamespace();
 	}
@@ -80,6 +91,7 @@ class AppServiceProvider extends ServiceProvider {
 
 		if ($this->app->runningInConsole()) {
 			$this->renameAppNamespace();
+			$this->rememberPackageMigrations();
 		}
 
 		// url(), redirect('/x'), URL::signedRoute()... lấy gốc theo file PHP đang chạy, nên trong wp-admin và AJAX
@@ -102,6 +114,18 @@ class AppServiceProvider extends ServiceProvider {
 				__DIR__.'/../../resources/views/exceptions/renderer'
 			);
 		}
+	}
+
+	/** Ghi lại vị trí migration của package sau mỗi lệnh artisan, để request web cũng tìm thấy (xem PackageMigrations). */
+	protected function rememberPackageMigrations(): void {
+		$this->app['events']->listen(CommandFinished::class, function() {
+			try {
+				PackageMigrations::remember($this->app);
+			}
+			catch (\Throwable $e) {
+				error_log('[WPSP] Package migrations: ' . $e->getMessage()); // Lệnh vừa chạy vẫn thành công.
+			}
+		});
 	}
 
 	/**

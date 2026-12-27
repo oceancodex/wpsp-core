@@ -143,11 +143,30 @@ trait CommandsTrait {
 		File::put($this->funcs->mainPath . '/routes/' . $routeName . '.php', $content);
 	}
 
-	/*
-	 *
+	/**
+	 * Nhiều lệnh make:* có thể chạy cùng lúc (script, công cụ AI). Các lệnh cùng đọc rồi cùng ghi một tệp route sẽ làm mất
+	 * dòng của nhau hoặc làm tệp sai cú pháp, nên mỗi lúc chỉ một lệnh được sửa tệp đó.
 	 */
+	protected function withRouteLock($routeName, callable $callback) {
+		// Không khoá thẳng tệp route: trên Windows, website sẽ không đọc được tệp đang bị khoá.
+		$path = $this->funcs->mainPath . '/routes/' . $routeName . '.php';
+		$lock = @fopen(sys_get_temp_dir() . '/wpsp-route-' . md5(realpath($path) ?: $path) . '.lock', 'c');
+
+		if ($lock) flock($lock, LOCK_EX); // Chờ tới lượt.
+
+		try {
+			return $callback();
+		}
+		finally {
+			if ($lock) fclose($lock); // Tự mở khoá.
+		}
+	}
 
 	public function addClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass) {
+		return $this->withRouteLock($routeName, fn() => $this->writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass));
+	}
+
+	protected function writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass) {
 		$routeContent = $this->getRouteContent($routeName);
 
 		// Dòng route này đã có (không tính dòng bị chú thích) → không thêm lần nữa.

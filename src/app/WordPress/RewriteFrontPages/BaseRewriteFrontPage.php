@@ -300,14 +300,7 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 				 *   Nói cách khác, đây là lưới an toàn, không phải cách chính để có
 				 *   trang hợp lệ. Cách chính vẫn là tạo đúng post với đúng slug.
 				 */
-				add_action('template_redirect', function () {
-					global $wp_query;
-
-					if (get_query_var('is_rewrite') && $wp_query->is_404) {
-						$this->applyQueryFlags($wp_query);
-						status_header(200); // ghi đè status 404 mà handle_404() đã set
-					}
-				}, 9999999999);
+				add_action('template_redirect', [$this, 'preventNotFound'], 9999999999);
 
 				/**
 				 * ---
@@ -333,6 +326,8 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 				 * - Cần phải hook vào 'wp' để có thể truy cập được global $post.
 				 */
 				add_action('wp', function() use ($path, $fullPath, $requestPath) {
+					// Callback có thể in nội dung rồi exit ngay tại đây (vd: trang đăng ký), nên không chờ được tới template_redirect.
+					$this->preventNotFound();
 					$this->maybeNoTemplate();
 //					$callback = $this->prepareCallbackFunction($this->callback_function, $path, $fullPath);
 //					$this->resolveAndCall($callback);
@@ -390,6 +385,19 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 	/** 'pagename' cho page/CPT hierarchical, 'name' cho CPT thường */
 	public function getSlugQueryVar() {
 		return $this->isHierarchicalPostType() ? 'pagename' : 'name';
+	}
+
+	/**
+	 * Route đã khớp thì trang tồn tại, kể cả khi website không có Page "rewrite-front-pages": bỏ trạng thái 404
+	 * mà WP::handle_404() đã set.
+	 */
+	public function preventNotFound() {
+		global $wp_query;
+
+		if (get_query_var('is_rewrite') && $wp_query->is_404) {
+			$this->applyQueryFlags($wp_query);
+			status_header(200);
+		}
 	}
 
 	public function applyQueryFlags($query) {

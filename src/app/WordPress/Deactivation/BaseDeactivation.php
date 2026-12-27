@@ -3,6 +3,7 @@
 namespace WPSPCORE\App\WordPress\Deactivation;
 
 use WPSPCORE\App\Cache\CachePrefix;
+use WPSPCORE\App\Database\Migration;
 use WPSPCORE\App\Database\OptionModel;
 use WPSPCORE\BaseInstances;
 
@@ -20,6 +21,9 @@ use WPSPCORE\BaseInstances;
  * "wpsp_" cũng khớp với dữ liệu của plugin khác như "wpsp_lite_...".
  *
  * Ngừng kích hoạt hàng loạt hoặc bằng WP-CLI không hiện hộp thoại → dữ liệu được giữ.
+ *
+ * Multisite: tắt ở trang quản trị mạng thì lựa chọn áp dụng cho mọi site và lưu ở option của mạng; tắt ở từng site thì
+ * lưu ở site đó. Mỗi lần bật cũng ghi lại "giữ dữ liệu", để uninstall.php dùng lựa chọn mới nhất của từng site.
  */
 abstract class BaseDeactivation extends BaseInstances {
 
@@ -135,7 +139,7 @@ abstract class BaseDeactivation extends BaseInstances {
 			'data'        => $delete ? $this->inContext(fn() => $this->collectData()) : [],
 		];
 
-		update_option($this->name(), $record, false);
+		$this->storeRecord($record, is_multisite() && is_plugin_active_for_network($this->basename()));
 
 		$this->saved($record);
 		do_action($this->name() . '_saved', $record);
@@ -143,13 +147,28 @@ abstract class BaseDeactivation extends BaseInstances {
 		wp_send_json_success();
 	}
 
-	/** Kích hoạt lại: bỏ lựa chọn "xoá dữ liệu" của lần trước để không xoá nhầm về sau. */
-	public function resetChoice(): void {
-		$record = get_option($this->name());
+	/**
+	 * Kích hoạt lại: bỏ lựa chọn "xoá dữ liệu" của lần trước để không xoá nhầm về sau.
+	 *
+	 * @param bool $networkWide WordPress truyền vào: plugin được bật cho cả mạng multisite.
+	 */
+	public function resetChoice($networkWide = false): void {
+		$networkWide = is_multisite() && $networkWide;
+		$record      = $networkWide ? get_site_option($this->name()) : get_option($this->name());
+		$record      = is_array($record) ? $record : [];
 
-		if (is_array($record) && !empty($record['delete_data'])) {
-			update_option($this->name(), array_merge($record, ['delete_data' => false, 'data' => []]), false);
+		// Multisite: luôn ghi, vì site này có thể đang chịu lựa chọn "xoá" của cả mạng, hoặc dùng chung bảng với site khác.
+		if (is_multisite() || !empty($record['delete_data'])) {
+			$this->storeRecord(array_merge($record, ['delete_data' => false, 'data' => []]), $networkWide);
 		}
+	}
+
+	protected function storeRecord(array $record, bool $networkWide): void {
+		$record['updated_at'] = time(); // uninstall.php so sánh để lấy lựa chọn mới nhất.
+
+		$networkWide
+			? update_site_option($this->name(), $record)
+			: update_option($this->name(), $record, false);
 	}
 
 	/*
@@ -211,63 +230,9 @@ abstract class BaseDeactivation extends BaseInstances {
 		return array_values(array_map(fn($widget) => $widget->option_name, $widgets));
 	}
 
-	/**
-	 * Các bảng do migration tạo ra (của plugin và của package cài thêm), kể cả bảng "migrations".
-	 *
-	 * Chạy up() ở chế độ "pretend": Laravel chỉ ghi lại câu SQL, không gửi tới CSDL. Nhờ vậy lấy được đúng tên bảng
-	 * mà không cần khai báo tay mỗi lần thêm migration.
-	 */
+	/** Các bảng do migration tạo ra (của plugin và của package cài thêm), kể cả bảng "migrations". */
 	protected function migrationTables(): array {
-		$app      = $this->funcs->_getApplication();
-		$db       = $app['db'];
-		$migrator = $app['migrator'];
-
-		// Migration có thể ghi vào nhiều connection: "pretend" tất cả để không câu nào chạy thật.
-		$connections = [];
-		foreach (array_keys((array)$app['config']['database.connections']) as $name) {
-			try {
-				$connections[$name] = $db->connection($name);
-			}
-			catch (\Throwable $e) {} // Driver chưa cài (vd: mongodb).
-		}
-
-		$tables = [$db->connection()->getTablePrefix() . ($app['config']['database.migrations.table'] ?? 'migrations')];
-
-		foreach ($migrator->getMigrationFiles(array_merge($migrator->paths(), [$app->databasePath('migrations')])) as $file) {
-			$previous = $db->getDefaultConnection();
-
-			$run = function() use ($migrator, $db, $file) {
-				try {
-					$migration = (fn() => $this->resolvePath($file))->call($migrator);
-					$db->setDefaultConnection($migration->getConnection() ?: $db->getDefaultConnection());
-					$migration->up();
-				}
-				catch (\Throwable $e) {} // Giữ các câu SQL đã ghi được trước khi lỗi.
-			};
-
-			foreach ($connections as $connection) {
-				$run = function() use ($run, $connection, &$tables) {
-					foreach ($connection->pretend($run) as $query) {
-						// Chỉ lấy bảng nằm trong CSDL của WordPress.
-						if (
-							$connection->getDatabaseName() === DB_NAME
-							&& preg_match('/^\s*create table (?:if not exists )?`?(\w+)`?/i', $query['query'], $matches)
-						) {
-							$tables[] = $matches[1];
-						}
-					}
-				};
-			}
-
-			try {
-				$run();
-			}
-			finally {
-				$db->setDefaultConnection($previous);
-			}
-		}
-
-		return $tables;
+		return (new Migration(extraParams: ['funcs' => $this->funcs]))->createdTables();
 	}
 
 	protected function basename(): string {

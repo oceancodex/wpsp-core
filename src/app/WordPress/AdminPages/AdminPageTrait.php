@@ -100,25 +100,11 @@ trait AdminPageTrait {
 			add_action('admin_menu', function() {
 				global $submenu;
 
-				if (
-					!isset($submenu[$this->menu_slug]) && !isset($submenu[$this->forceInitSlug])
-					|| empty($submenu[$this->menu_slug]) && empty($submenu[$this->forceInitSlug])
-				) {
-					return;
-				}
-
-				if (isset($submenu[$this->forceInitSlug])) {
-					foreach ($submenu[$this->forceInitSlug] as $index => &$item) {
-						if ($item[2] === $this->forceInitSlug) {
-							$item[4] = $this->prepareAdminMenuClasses($item[4] ?? '', $this->firstSubmenuClasses);
-						}
-					}
-				}
-
-				if (isset($submenu[$this->menu_slug])) {
-					foreach ($submenu[$this->menu_slug] as $index => &$item) {
-						if ($item[2] === $this->menu_slug) {
-							$item[4] = $this->prepareAdminMenuClasses($item[4] ?? '', $this->firstSubmenuClasses);
+				// Hai slug này có thể là null: từ PHP 8.5 không được dùng null làm khoá của mảng.
+				foreach (array_unique(array_filter([$this->forceInitSlug, $this->menu_slug])) as $slug) {
+					foreach ($submenu[$slug] ?? [] as $index => $item) {
+						if ($item[2] === $slug) {
+							$submenu[$slug][$index][4] = $this->prepareAdminMenuClasses($item[4] ?? '', $this->firstSubmenuClasses);
 						}
 					}
 				}

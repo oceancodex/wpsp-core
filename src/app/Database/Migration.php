@@ -161,14 +161,8 @@ class Migration extends BaseInstances {
 				return ['success' => true, 'data' => null, 'message' => 'Database is now in latest version.'];
 			}
 
-			// Thư mục gốc + toàn bộ thư mục con ở mọi cấp
-			$paths = [$this->migrationPath];
-			foreach (Finder::create()->directories()->in($this->migrationPath) as $dir) {
-				$paths[] = $dir->getRealPath();
-			}
-
 			$params = [
-				'--path'     => $paths,
+				'--path'     => $this->migrationPaths(),
 				'--realpath' => true,
 				'--force'    => true,
 			];
@@ -184,6 +178,81 @@ class Migration extends BaseInstances {
 		catch (\Throwable $e) {
 			return ['success' => false, 'data' => null, 'message' => $e->getMessage()];
 		}
+	}
+
+	/**
+	 * Nơi chứa migration: thư mục của plugin (kèm mọi thư mục con) và của các package cài thêm.
+	 */
+	protected function migrationPaths(): array {
+		$paths = $this->funcs->_getApplication('migrator')->paths();
+
+		if (is_dir($this->migrationPath)) {
+			$paths[] = $this->migrationPath;
+			foreach (Finder::create()->directories()->in($this->migrationPath) as $dir) {
+				$paths[] = $dir->getRealPath();
+			}
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * Tên đầy đủ (có tiền tố) của các bảng do migration tạo ra, của plugin và của package, kể cả bảng "migrations".
+	 *
+	 * Chạy up() ở chế độ "pretend": Laravel chỉ ghi lại câu SQL, không gửi tới CSDL. Nhờ vậy lấy được đúng tên bảng
+	 * mà không cần khai báo tay mỗi lần thêm migration.
+	 */
+	public function createdTables(): array {
+		$app      = $this->funcs->_getApplication();
+		$db       = $app['db'];
+		$migrator = $app['migrator'];
+
+		// Migration có thể ghi vào nhiều connection: "pretend" tất cả để không câu nào chạy thật.
+		$connections = [];
+		foreach (array_keys((array)$app['config']['database.connections']) as $name) {
+			try {
+				$connections[$name] = $db->connection($name);
+			}
+			catch (\Throwable $e) {} // Driver chưa cài (vd: mongodb).
+		}
+
+		$tables = [$db->connection()->getTablePrefix() . ($app['config']['database.migrations.table'] ?? 'migrations')];
+
+		foreach ($migrator->getMigrationFiles($this->migrationPaths()) as $file) {
+			$previous = $db->getDefaultConnection();
+
+			$run = function() use ($migrator, $db, $file) {
+				try {
+					$migration = (fn() => $this->resolvePath($file))->call($migrator);
+					$db->setDefaultConnection($migration->getConnection() ?: $db->getDefaultConnection());
+					$migration->up();
+				}
+				catch (\Throwable $e) {} // Giữ các câu SQL đã ghi được trước khi lỗi.
+			};
+
+			foreach ($connections as $connection) {
+				$run = function() use ($run, $connection, &$tables) {
+					foreach ($connection->pretend($run) as $query) {
+						// Chỉ lấy bảng nằm trong CSDL của WordPress.
+						if (
+							$connection->getDatabaseName() === DB_NAME
+							&& preg_match('/^\s*create table (?:if not exists )?`?(\w+)`?/i', $query['query'], $matches)
+						) {
+							$tables[] = $matches[1];
+						}
+					}
+				};
+			}
+
+			try {
+				$run();
+			}
+			finally {
+				$db->setDefaultConnection($previous);
+			}
+		}
+
+		return $tables;
 	}
 
 	/**
@@ -377,6 +446,12 @@ class Migration extends BaseInstances {
 //		$currentDatabaseTables = $schema->getTableListing();
 //		$definedDatabaseTables = array_merge($definedDatabaseTables, $currentDatabaseTables);
 		$definedDatabaseTables = array_merge($definedDatabaseTables, ['migrations']);
+		// Bảng của package cũng phải xoá: bản ghi "migrations" mất rồi thì lần migrate sau sẽ tạo lại chúng.
+		$prefix                = $app['db']->connection()->getTablePrefix();
+		$definedDatabaseTables = array_merge($definedDatabaseTables, array_map(
+			fn($table) => substr($table, strlen($prefix)),
+			array_filter($this->createdTables(), fn($table) => str_starts_with($table, $prefix))
+		));
 		$definedDatabaseTables = array_merge($definedDatabaseTables, $extraDropDatabaseTables);
 		$definedDatabaseTables = array_unique($definedDatabaseTables);
 
@@ -419,14 +494,7 @@ class Migration extends BaseInstances {
 		$app    = $this->funcs->_getApplication();
 		$schema = $app['db']->connection()->getSchemaBuilder();
 		$db     = $app['db'];
-		$fs     = new Filesystem();
-
-		$files = [];
-		if ($fs->isDirectory($this->migrationPath)) {
-			foreach ($fs->allFiles($this->migrationPath) as $file) {
-				$files[] = pathinfo($file->getFilename(), PATHINFO_FILENAME);
-			}
-		}
+		$files  = array_keys($app['migrator']->getMigrationFiles($this->migrationPaths()));
 
 		if (!$hasMigrationsTable && !$schema->hasTable($this->migrationTable)) {
 			$executed = [];
