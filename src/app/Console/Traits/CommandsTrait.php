@@ -99,6 +99,20 @@ trait CommandsTrait {
 		}
 	}
 
+	/**
+	 * Trả về phương thức HTTP viết thường, để trống thì là "get".
+	 *
+	 * Giá trị này được ghi thẳng vào tệp route thành Route::get(...). Gõ sai ("GETT", "get|post") thì route không bao giờ
+	 * khớp, hoặc tệp route sai cú pháp làm sập cả site lẫn artisan.
+	 */
+	public function validateMethod($method = null) {
+		$name = strtolower(trim((string)$method)) ?: 'get';
+		if (!in_array($name, ['get', 'post', 'put', 'patch', 'delete'], true)) {
+			$this->fail('The method: "' . $method . '" is invalid! Allow methods: GET, POST, PUT, PATCH, DELETE');
+		}
+		return $name;
+	}
+
 	/*
 	 *
 	 */

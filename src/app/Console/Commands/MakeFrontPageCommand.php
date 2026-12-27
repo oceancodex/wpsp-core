@@ -59,7 +59,7 @@ class MakeFrontPageCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $path);
-		$method    = strtolower($method ?: 'GET');
+		$method    = $this->validateMethod($method);
 
 		// Kiểm tra tồn tại.
 		$classPath = $mainPath . '/app/WordPress/FrontPages/' . $className . '.php';

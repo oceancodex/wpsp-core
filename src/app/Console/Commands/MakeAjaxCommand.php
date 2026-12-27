@@ -47,7 +47,7 @@ class MakeAjaxCommand extends Command {
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $action);
-		$method    = strtolower($method ?? $this->option('method') ?: 'GET');
+		$method    = $this->validateMethod($method ?? $this->option('method'));
 		$nopriv    = $nopriv ?? $this->option('nopriv') ?: false;
 
 		/**
