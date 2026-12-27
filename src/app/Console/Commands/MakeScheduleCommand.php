@@ -62,7 +62,12 @@ class MakeScheduleCommand extends Command {
 
 		// Kiểm tra chuỗi hợp lệ.
 		$this->validateSlug($hook, 'hook');
-		$this->validateClassName($interval, 'interval');
+		if ($type === 'wpsp') {
+			$this->validateClassName($interval, 'interval'); // Dùng làm tên hàm: ->everyMinute()
+		}
+		else {
+			$this->validateSlug($interval, 'interval', false); // Chỉ là chuỗi tên chu kỳ của WordPress, vd: "5min".
+		}
 
 		// Kiểm tra tồn tại.
 		$classPath = $mainPath . '/app/WordPress/Schedules/' . $className . '.php';

@@ -2,7 +2,6 @@
 
 namespace {{ root_namespace }}\App\WordPress\ListTables;
 
-use {{ root_namespace }}\App\Widen\Support\Facades\Cache;
 use {{ root_namespace }}\App\Widen\Traits\InstancesTrait;
 use {{ root_namespace }}\App\Models\SettingsModel;
 use {{ root_namespace }}\Funcs;
@@ -37,9 +36,9 @@ class {{ class_name }} extends BaseListTable {
 	/**
 	 * Đặt là true để tự động enqueue JS cho bulk edit.\
 	 * Đặt là false để custom enqueue JS cho bulk edit.\
-	 * Mặc định "true" sẽ enqueue bulk-edit.js vào Custom List Table.
+	 * Bật lên khi dùng "bulk_edit_form()" bên dưới.
 	 */
-	public $bulkEditAssets = true;
+	public $bulkEditAssets = false;
 
 	/**
 	 * Request parameters.\
@@ -91,44 +90,28 @@ class {{ class_name }} extends BaseListTable {
 		 */
 		$this->page    = $this->request->query('page');		// Slug admin page
 		$this->tab     = $this->request->query('tab');			// Tab hiện tại
-		$this->paged   = $this->request->query('paged') ?: 1;	// Số trang hiện tại
+		$this->paged   = max(1, (int)$this->request->query('paged'));	// Số trang hiện tại
 		$this->type    = $this->request->query('type');		// Lọc theo loại (có thể là "All", "Published", "Trashed")
-		$this->search  = $this->request->query('s');			// Từ khóa tìm kiếm
+		$this->search  = is_string($search = $this->request->query('s')) ? trim($search) : null; // Từ khóa tìm kiếm
 
-		// Lấy sort từ URL (nếu không có thì dùng mặc định).
-		$this->orderby = $this->request->query('orderby') ?: $this->orderby;
-		$this->order   = $this->request->query('order') ?: $this->order;
+		// Lấy sort từ URL. Chỉ nhận những cột có trong get_sortable_columns(), nếu không thì dùng mặc định.
+		$orderby       = $this->request->query('orderby');
+		$this->orderby = is_string($orderby) && isset($this->get_sortable_columns()[$orderby]) ? $orderby : $this->orderby;
+		$this->order   = in_array($order = $this->request->query('order'), ['asc', 'desc'], true) ? $order : $this->order;
 
 		// Tất cả các filters.
-		$this->filters = $this->request->query('filters');		// Filters
+		$this->filters = is_array($filters = $this->request->query('filters')) ? $filters : []; // Filters
 
 		/**
 		 * ---
 		 * Build URL base giữ nguyên tất cả query đang dùng, chỉ loại những cái không cần.\
-		 * URL này dùng để tạo link trong: phân trang, filters, view…
+		 * URL này dùng để tạo link trong: phân trang, filters, view…\
+		 * Dữ liệu lấy từ URL là do người khác nhập: luôn mã hoá bằng http_build_query() khi ghép vào link,
+		 * và bọc esc_url() / esc_attr() / esc_html() khi in ra HTML.
 		 */
 		$this->currentURL = Funcs::instance()->_buildUrl($this->request->getBaseUrl(), ['page' => $this->page, 'tab' => $this->tab]);
-		$this->currentURL .= $this->search ? '&s=' . $this->search : '';
-
-		/**
-		 * ---
-		 * Xử lý Filters.\
-		 * Tự động nối các filter dạng multiple và dạng single vào "currentURL".
-		 */
-		if ($this->filters) {
-			foreach ($this->filters as $filter => $value) {
-				// Filter select thuộc dạng "multiple".
-				if ($filter === 'select_multiple_name_1' || $filter === 'select_multiple_name_2') {
-					foreach ($value as $k => $v) {
-						$this->currentURL .= '&filter['.$filter.']['.$k.']=' . $v;
-					}
-				}
-				// Filter select không phải dạng "multiple" hoặc inputs.
-				else {
-					$this->currentURL .= '&filter['.$filter.']=' . $value;
-				}
-			}
-		}
+		$this->currentURL .= $this->search ? '&' . http_build_query(['s' => $this->search]) : '';
+		$this->currentURL .= $this->filters ? '&' . http_build_query(['filters' => $this->filters]) : ''; // Nhận cả filter dạng multiple và single.
 
 		/**
 		 * Lấy items per page từ User meta.
@@ -160,8 +143,8 @@ class {{ class_name }} extends BaseListTable {
 	 */
 	public function get_views() {
 		return [
-			'all'       => '<a href="' . $this->currentURL . '" class="' . (($this->type == 'all' || !$this->type) ? 'current' : '') . '">All <span class="count">(' . $this->total_items . ')</span></a>',
-//			'published' => '<a href="' . $this->currentURL . '&type=published" class="' . ($this->type == 'published' ? 'current' : '') . '">Published <span class="count">(' . $this->total_items . ')</span></a>',
+			'all'       => '<a href="' . esc_url($this->currentURL) . '" class="' . (($this->type == 'all' || !$this->type) ? 'current' : '') . '">All <span class="count">(' . (int)$this->total_items . ')</span></a>',
+//			'published' => '<a href="' . esc_url($this->currentURL . '&type=published') . '" class="' . ($this->type == 'published' ? 'current' : '') . '">Published <span class="count">(' . (int)$this->total_items . ')</span></a>',
 		];
 	}
 
@@ -173,7 +156,7 @@ class {{ class_name }} extends BaseListTable {
 	 */
 	public function get_bulk_actions() {
 		return [
-			'bulk_edit' => 'Bulk Edit',
+//			'bulk_edit' => 'Bulk Edit',
 			'delete'    => 'Delete',
 		];
 	}
@@ -182,41 +165,26 @@ class {{ class_name }} extends BaseListTable {
 	 * Xử lý bulk action khi user bấm Apply.
 	 */
 	public function process_bulk_action() {
-		// Nếu không có action, không thực thi.
-		if (!$this->current_action()) {
-			return;
+		// Trả về action đang gửi lên, đã kiểm tra nonce và quyền. Đổi "manage_options" theo quyền của trang admin.
+		$action = $this->verifiedBulkAction('manage_options');
+
+		// Bulk delete
+		if ($action === 'delete') {
+			SettingsModel::query()->whereIn('id', $this->selectedItems())->delete();
+
+			// Chuyển hướng, loại bỏ các params thừa.
+			$this->redirectBulkActions(['items'], ['deleted' => 'true']);
 		}
-
-		// Kiểm tra nonce bảo mật
-		if (!empty($_REQUEST['_wpnonce']) && $nonce = $_REQUEST['_wpnonce']) {
-
-			if (!wp_verify_nonce($nonce, 'bulk-' . $this->_args['plural'])) {
-				wp_die('Sorry, you are not allowed to access this page.');
-			}
-
-			// Bulk delete
-			if ('delete' === $this->current_action()) {
-				$items = $this->request->query('items');
-				if (!empty($items)) {
-					SettingsModel::query()->whereIn('id', $items)->delete();
-				}
-
-				// Notice hiển thị trên admin
-				Funcs::notice(Funcs::trans('Deleted successfully'), 'success');
-			}
-		}
-
-		// Chuyển hướng, loại bỏ các params thừa.
-		$this->redirectBulkActions(['items'], ['saved' => true]);
 	}
 
 	/**
-	 * Bulk edit form.
+	 * Bulk edit form.\
+	 * Muốn dùng: tạo view, bỏ chú thích hàm này và 'bulk_edit' trong get_bulk_actions(), đặt $bulkEditAssets = true,
+	 * rồi gọi $table->bulk_edit_form() trong view của trang admin.
 	 */
-	public function bulk_edit_form() {
-		echo Funcs::view('admin-pages.{{ demo_name }}.users.bulk-edit')->with(['testService' => $this->testService]);
-	}
-
+//	public function bulk_edit_form() {
+//		echo Funcs::view('admin-pages.your-page.bulk-edit');
+//	}
 
 	/**
 	 * ---
@@ -228,9 +196,10 @@ class {{ class_name }} extends BaseListTable {
 	public function extra_tablenav($which) {
 		if ($which == 'top') {
 			echo '<div class="alignleft actions bulkactions">';
-			echo '<select name="filter[categories]" id="filter-by-sites"><option value="">- Select category -</option>';
-			echo '<option value="category_1">Category 1</option>';
-			echo '<option value="category_2">Category 2</option>';
+			$category = is_string($category = $this->filters['categories'] ?? '') ? $category : '';
+			echo '<select name="filters[categories]"><option value="">- Select category -</option>';
+			echo '<option value="category_1"' . selected($category, 'category_1', false) . '>Category 1</option>';
+			echo '<option value="category_2"' . selected($category, 'category_2', false) . '>Category 2</option>';
 			echo '</select>';
 			echo '<input type="submit" class="button" value="Filter"/>';
 			echo '</div>';
@@ -248,8 +217,8 @@ class {{ class_name }} extends BaseListTable {
 		return [
 			'cb'    => '<input type="checkbox" />',
 			'id'    => 'ID',
-			'label' => 'Value',
 			'key'   => 'Key',
+			'value' => 'Value',
 		];
 	}
 
@@ -260,8 +229,8 @@ class {{ class_name }} extends BaseListTable {
 	public function get_sortable_columns() {
 		return [
 			'id'    => ['id', false],
-			'label' => ['label', false],
 			'key'   => ['key', false],
+			'value' => ['value', false],
 		];
 	}
 
@@ -279,10 +248,10 @@ class {{ class_name }} extends BaseListTable {
 	public function column_default($item, $column_name) {
 		switch ($column_name) {
 			case 'id':
-			case 'label':
-			case 'key':
+			case 'value':
 			default:
-				return $item[$column_name] ?? $item['model']->{$column_name} ?? null;
+				$value = $item[$column_name] ?? '';
+				return esc_html(is_scalar($value) ? $value : wp_json_encode($value));
 		}
 	}
 
@@ -292,24 +261,21 @@ class {{ class_name }} extends BaseListTable {
 	public function column_cb($item) {
 		return sprintf(
 			'<input type="checkbox" name="items[]" value="%s" />',
-			$item['_id'] ?? $item['id']
+			esc_attr($item['id'])
 		);
 	}
 
 	/**
-	 * Ví dụ mẫu về column có row actions (view/edit/delete)
+	 * Ví dụ mẫu về column có row actions (edit/delete), tên hàm là "column_" + tên cột.
 	 */
-	public function column_name($item) {
+	public function column_key($item) {
 		$actions = [
-			'custom' => '<a href="/admin.php?page=custom&edit=' . $item['id'] . '">Custom</a>',
-			'show'   => '<a href="' . Funcs::route('AdminPages', '{{ demo_name }}.settings.show', ['setting' => $item['id']], true) . '">Show</a>',
-			'edit'   => '<a href="' . Funcs::route('AdminPages', '{{ demo_name }}.settings.edit', ['id' => $item['id']], true) . '">Edit</a>',
-			'delete' => '<a href="' . Funcs::route('AdminPages', '{{ demo_name }}.settings.delete', ['id' => $item['id']], true) . '">Delete</a>',
+//			'edit'   => '<a href="' . esc_url(Funcs::route('AdminPages', 'your-page.edit', ['id' => $item['id']], true)) . '">Edit</a>',
+			'delete' => '<a href="' . esc_url($this->rowActionUrl('delete', $item['id'])) . '" onclick="return confirm(\'Delete?\')">Delete</a>',
 		];
 
-		return sprintf('%1$s %2$s', $item['name'], $this->row_actions($actions));
+		return sprintf('%1$s %2$s', esc_html($item['key'] ?? ''), $this->row_actions($actions));
 	}
-
 
 	/**
 	 * ---
@@ -319,46 +285,39 @@ class {{ class_name }} extends BaseListTable {
 	 */
 	public function get_data() {
 		try {
-			$model = SettingsModel::query();
-//			$data  = SettingsModel::hierarchyPaginate(
-//				$this->itemsPerPage,
-//				$this->paged,
-//				'parent_setting_id',
-//				'value',
-//				$this->orderby,
-//				$this->order
-//			);
-//			$items = $data['items'];
+			$query = SettingsModel::query();
+
+			// Lọc theo từ khóa tìm kiếm.
+			if ($this->search) {
+				$query->where('key', 'like', '%' . $this->search . '%');
+			}
 
 			/**
 			 * Tổng số lượng bản ghi.
 			 */
-			$this->total_items = $model->count();
-//			$this->total_items = $data['total'] ?? 0;
+			$this->total_items = $query->count();
 
-			$take = $this->itemsPerPage;
-			$skip = ($this->paged - 1) * $take;
+			$rows = $query->orderBy($this->orderby, $this->order)
+				->skip(($this->paged - 1) * $this->itemsPerPage)
+				->take($this->itemsPerPage)
+				->get();
 
-			$data = $model->orderBy($this->orderby, $this->order)
-				->skip($skip)
-				->take($take)
-				->get()
-				->toArray();
+			$items = [];
+			foreach ($rows as $row) {
+				$items[] = $row->toArray();
+			}
 
-			return $data;
+			return $items;
 		}
 		catch (\Throwable $e) {
 			/**
-			 * Nếu lỗi database, trả về dummy data tránh crash admin page
+			 * Lỗi database: ghi log và để bảng trống, không làm hỏng cả trang admin.
 			 */
-			return [
-				['id' => 1, '_id' => 1, 'key' => 'Key 1', 'value' => 'Value 1'],
-				['id' => 2, '_id' => 2, 'key' => 'Key 2', 'value' => 'Value 2'],
-				['id' => 3, '_id' => 3, 'key' => 'Key 3', 'value' => 'Value 3'],
-			];
+			error_log(static::class . ': ' . $e->getMessage());
+
+			return [];
 		}
 	}
-
 
 	/**
 	 * ---

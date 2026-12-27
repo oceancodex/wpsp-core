@@ -52,11 +52,44 @@ trait CommandsTrait {
 		if (empty($className) || @preg_match('/[^A-Za-z0-9_]/', $className)) {
 			$this->fail('The ' . $inputName . ': "' . $className . '" is invalid! Allow characters: A-Z, a-z, 0-9, _');
 		}
+		$this->ensureUsableClassName($className, $inputName);
 	}
 
-	public function validateSlug($string = null, $inputName = 'slug') {
+	/**
+	 * @param bool $asClassName Chuỗi này có được dùng làm tên class không (đa số lệnh make:* có). Đặt false nếu chỉ dùng
+	 *                          làm chuỗi trong route, vd: make:ajax.
+	 */
+	public function validateSlug($string = null, $inputName = 'slug', $asClassName = true) {
 		if (empty($string) || @preg_match('/[^A-Za-z0-9_-]/', $string)) {
 			$this->fail('The ' . $inputName . ': "' . $string . '" is invalid! Allow characters: A-Z, a-z, 0-9, _ and -');
+		}
+		if ($asClassName) {
+			$this->ensureUsableClassName(preg_replace('/[^A-Za-z0-9_]/', '_', $string), $inputName);
+		}
+	}
+
+	/**
+	 * Đúng ký tự thôi chưa đủ: tên bắt đầu bằng số ("9lich") hoặc là từ khoá của PHP ("class", "list") sẽ tạo ra class
+	 * và dòng route sai cú pháp, làm sập cả site lẫn artisan.
+	 */
+	protected function ensureUsableClassName($className, $inputName = 'name') {
+		if (preg_match('/^[0-9]/', $className)) {
+			$this->fail('The ' . $inputName . ': "' . $className . '" is invalid! It is used as a PHP class name, so it cannot start with a number.');
+		}
+
+		$reserved = [
+			'__halt_compiler', 'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class', 'clone', 'const',
+			'continue', 'declare', 'default', 'die', 'do', 'echo', 'else', 'elseif', 'empty', 'enddeclare', 'endfor', 'endforeach',
+			'endif', 'endswitch', 'endwhile', 'enum', 'eval', 'exit', 'extends', 'final', 'finally', 'fn', 'for', 'foreach', 'function',
+			'global', 'goto', 'if', 'implements', 'include', 'include_once', 'instanceof', 'insteadof', 'interface', 'isset', 'list',
+			'match', 'namespace', 'new', 'or', 'print', 'private', 'protected', 'public', 'readonly', 'require', 'require_once',
+			'return', 'static', 'switch', 'throw', 'trait', 'try', 'unset', 'use', 'var', 'while', 'xor', 'yield',
+			'__class__', '__dir__', '__file__', '__function__', '__line__', '__method__', '__namespace__', '__trait__', '__property__',
+			'self', 'parent', 'int', 'float', 'bool', 'string', 'true', 'false', 'null', 'void', 'iterable', 'object', 'mixed', 'never',
+		];
+
+		if (in_array(strtolower($className), $reserved, true)) {
+			$this->fail('The ' . $inputName . ': "' . $className . '" is reserved by PHP and cannot be used as a class name. Please choose another one.');
 		}
 	}
 
@@ -94,6 +127,8 @@ trait CommandsTrait {
 			return false;
 		}
 
+		$this->ensureNoImportConflict($routeName, $routeContent, $newLineUseClass);
+
 		$routeContent = preg_replace('/public function ' . $findFunction . '([\S\s]*?)\{/iu', 'public function ' . $findFunction . "$1{\n" . $newLineForFindFunction, $routeContent);
 		if (!strpos($routeContent, $newLineUseClass)) {
 			$routeContent = preg_replace('/(\n\s*)class ' . $routeName . ' \{/iu', "\n" . $newLineUseClass . '$1class ' . $routeName . ' {', $routeContent);
@@ -101,6 +136,30 @@ trait CommandsTrait {
 		$this->saveRouteContent($routeName, $routeContent);
 
 		return true;
+	}
+
+	/**
+	 * Tên class không phân biệt hoa thường, nên class "route" sẽ đụng "use ... as Route" có sẵn trong tệp route
+	 * và làm sập cả site. Gặp trường hợp này thì không ghi vào tệp route.
+	 */
+	protected function ensureNoImportConflict($routeName, $routeContent, $newLineUseClass) {
+		$imports = function($code) {
+			preg_match_all('/^use\s+\\\\?([\w\\\\]+?)(?:\s+as\s+(\w+))?\s*;/mi', $code, $matches, PREG_SET_ORDER);
+			foreach ($matches as $match) {
+				$alias          = ($match[2] ?? '') ?: basename(str_replace('\\', '/', $match[1]));
+				$list[strtolower($alias)] = $match[1];
+			}
+			return $list ?? [];
+		};
+
+		// Chính class khai báo trong tệp route (vd: "class Shortcodes") cũng chiếm một tên.
+		$used = $imports($routeContent) + [strtolower($routeName) => 'routes/' . $routeName . '.php'];
+
+		foreach ($imports($newLineUseClass) as $alias => $class) {
+			if (isset($used[$alias]) && strcasecmp($used[$alias], $class) !== 0) {
+				$this->fail('The class "' . $class . '" was created but NOT added to routes/' . $routeName . '.php: the name "' . $alias . '" is already used there by "' . $used[$alias] . '". Please delete the new file and choose another name.');
+			}
+		}
 	}
 
 	/*

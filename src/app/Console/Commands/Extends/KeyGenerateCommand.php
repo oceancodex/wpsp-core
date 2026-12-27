@@ -4,6 +4,7 @@ namespace WPSPCORE\App\Console\Commands\Extends;
 
 use Illuminate\Foundation\Console\KeyGenerateCommand as Command;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use WPSPCORE\App\Console\Traits\CommandsTrait;
 
@@ -26,6 +27,12 @@ class KeyGenerateCommand extends Command {
 	 * @var string
 	 */
 	protected $description = 'Set the application key. [WPSP]';
+
+	protected function configure(): void {
+		parent::configure();
+
+		$this->addOption('site', null, InputOption::VALUE_NONE, 'Replace the key of this website (stored in the database) instead of the key in .env');
+	}
 
 	/**
 	 * Initializes the command after the input has been bound and before the input
@@ -56,13 +63,51 @@ class KeyGenerateCommand extends Command {
 			return self::SUCCESS;
 		}
 
+		if ($this->option('site')) {
+			return $this->setSiteKey($key);
+		}
+
 		if (!$this->setKeyInEnvironmentFile($key)) {
 			return self::FAILURE;
 		}
 
-		$this->laravel['config']['app.key'] = $key;
+		// Website có khoá riêng thì khoá trong .env không ảnh hưởng tới website này (xem Funcs::_siteAppKey()).
+		$usesSiteKey = $this->siteKeyInUse();
+		if (!$usesSiteKey) {
+			$this->laravel['config']['app.key'] = $key;
+		}
 
 		$this->components->info('Application key set successfully.');
+
+		if ($usesSiteKey) {
+			$this->components->info('This website uses its own key, which was not changed. To replace it, run: php artisan key:generate --site');
+		}
+
+		return self::SUCCESS;
+	}
+
+	protected function siteKeyInUse(): bool {
+		return function_exists('get_site_option')
+			&& ($siteKey = get_site_option($this->funcs->_siteAppKeyOption()))
+			&& $siteKey === $this->laravel['config']['app.key'];
+	}
+
+	/** Thay khoá riêng của website. Session, cookie và dữ liệu đã mã hoá bằng khoá cũ sẽ không đọc được nữa. */
+	protected function setSiteKey(string $key): int {
+		if (!$this->siteKeyInUse()) {
+			$this->components->error('This website does not use a key stored in the database.');
+
+			return self::FAILURE;
+		}
+
+		if (!$this->confirmToProceed('Data encrypted with the current key can no longer be read.', fn() => true)) {
+			return self::FAILURE;
+		}
+
+		update_site_option($this->funcs->_siteAppKeyOption(), $key);
+		$this->laravel['config']['app.key'] = $key;
+
+		$this->components->info('The key of this website was replaced successfully.');
 
 		return self::SUCCESS;
 	}

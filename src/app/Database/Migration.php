@@ -36,6 +36,89 @@ class Migration extends BaseInstances {
 	 */
 
 	/**
+	 * Tự chạy migration khi kích hoạt plugin, và ở lần tải trang đầu tiên sau khi plugin lên phiên bản mới
+	 * (WordPress không gọi hook kích hoạt lúc cập nhật).
+	 *
+	 * Phải gọi trực tiếp khi nạp plugin (bootstrap/plugin.php), không đặt trong hook "init": lúc kích hoạt, WordPress
+	 * nạp plugin sau khi "init" đã chạy xong. Tắt bằng config "database.auto_migrate".
+	 */
+	public function autoMigrate(): void {
+		if (!function_exists('add_action') || !filter_var($this->funcs->_config('database.auto_migrate', false), FILTER_VALIDATE_BOOLEAN)) {
+			return;
+		}
+
+		register_activation_hook($this->funcs->_getMainFilePath(), fn() => $this->migrateForVersion(true));
+
+		add_action('init', fn() => $this->migrateForVersion(), 0);
+		add_action('admin_notices', [$this, 'autoMigrateNotice']);
+		add_action('network_admin_notices', [$this, 'autoMigrateNotice']);
+	}
+
+	/** Option ghi phiên bản plugin đã migrate xong. Các bảng dùng chung cho cả mạng multisite nên option cũng vậy. */
+	public function stateOption(): string {
+		return $this->funcs->_getAppShortName() . '_db_state';
+	}
+
+	protected function migrateForVersion(bool $force = false): void {
+		global $wpdb;
+
+		$state   = (array)get_site_option($this->stateOption(), []);
+		$version = get_file_data($this->funcs->_getMainFilePath(), ['version' => 'Version'])['version'];
+
+		if (!$force) {
+			if (($state['error'] ?? '') !== '') {
+				// Vừa lỗi: chờ 5 phút rồi mới thử lại, để không chạy migration ở mọi lượt tải trang.
+				if (($state['at'] ?? 0) > time() - 5 * MINUTE_IN_SECONDS) return;
+			}
+			elseif (($state['version'] ?? null) === $version) {
+				return;
+			}
+		}
+
+		// Nhiều khách vào cùng lúc: một request chạy, các request khác chờ. migrate() tự bỏ qua khi không còn gì để chạy.
+		// CSDL không hỗ trợ GET_LOCK (SQLite) trả về null thì vẫn chạy.
+		$lock     = substr(DB_NAME . '.' . $this->stateOption(), -64);
+		$suppress = $wpdb->suppress_errors();
+		$locked   = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 10)', $lock));
+		$wpdb->suppress_errors($suppress);
+
+		if ($locked === '0') return;
+
+		try {
+			$result = $this->funcs->_withContext(fn() => $this->migrate());
+
+			if (!$result['success']) {
+				error_log('[' . $this->funcs->_getMainBaseName() . '] Migration: ' . $result['message']);
+			}
+
+			update_site_option($this->stateOption(), [
+				'version' => $result['success'] ? $version : ($state['version'] ?? null),
+				'error'   => $result['success'] ? '' : mb_substr($result['message'], 0, 1000),
+				'at'      => time(),
+			]);
+		}
+		finally {
+			if ($locked) $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+		}
+	}
+
+	public function autoMigrateNotice(): void {
+		$error = ((array)get_site_option($this->stateOption(), []))['error'] ?? '';
+
+		if ($error === '' || !current_user_can('activate_plugins')) return;
+
+		echo '<div class="notice notice-error"><p>' . sprintf(
+			esc_html($this->funcs->_trans('Plugin "%s" could not update its database tables. It will try again in a few minutes. Error: %s', [], true)),
+			'<strong>' . esc_html($this->funcs->_getPluginData()['Name']) . '</strong>',
+			'<code>' . esc_html($error) . '</code>'
+		) . '</p></div>';
+	}
+
+	/*
+	 *
+	 */
+
+	/**
 	 * So sánh migration file và DB
 	 */
 	public function diff() {
@@ -214,7 +297,7 @@ class Migration extends BaseInstances {
 			return [
 				'result' => false,
 				'type'   => 'check_database_version_newest',
-				'reason' => 'Thiếu bảng ' . $this->migrationTable,
+				'reason' => 'Missing table: ' . $this->migrationTable,
 			];
 		}
 

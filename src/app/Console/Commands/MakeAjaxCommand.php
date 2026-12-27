@@ -43,7 +43,7 @@ class MakeAjaxCommand extends Command {
 		}
 
 		// Kiểm tra chuỗi hợp lệ.
-		$this->validateSlug($action, 'action');
+		$this->validateSlug($action, 'action', false); // Không tạo class nên "9ajax", "list" vẫn hợp lệ.
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $action);

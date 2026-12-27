@@ -2,12 +2,16 @@
 
 namespace WPSPCORE\App\Auth;
 
+use WPSPCORE\App\Traits\TranslatableTrait;
+
 /**
  * Xác thực email cho user WordPress: liên kết có chữ ký và hạn dùng, trạng thái lưu trong user meta.
  *
  * Trạng thái gắn với đúng địa chỉ email: user đổi email thì phải xác thực lại.
  */
 class EmailVerification {
+
+	use TranslatableTrait;
 
 	/** @param \Closure $url fn(int $id, string $hash, int $expires): string */
 	public function __construct(protected string $prefix, protected \Closure $url, protected int $lifetime = 3600) {}
@@ -27,11 +31,11 @@ class EmailVerification {
 
 		return wp_mail(
 			$user->user_email,
-			sprintf('[%s] Xác thực địa chỉ email', $site),
-			"Xin chào {$user->display_name},\n\n"
-			. "Hãy mở liên kết sau để xác thực địa chỉ email của bạn:\n\n"
+			"[$site] " . $this->trans('Verify your email address'),
+			$this->trans('Hello :name,', ['name' => $user->display_name]) . "\n\n"
+			. $this->trans('Open this link to verify your email address:') . "\n\n"
 			. $this->url($user) . "\n\n"
-			. 'Liên kết có hiệu lực trong ' . (int)ceil($this->lifetime / 60) . " phút. Nếu bạn không đăng ký tài khoản, hãy bỏ qua email này.\n"
+			. $this->trans('The link expires in :minutes minutes. If you did not create an account, ignore this email.', ['minutes' => (int)ceil($this->lifetime / 60)]) . "\n"
 		);
 	}
 

@@ -72,6 +72,13 @@ abstract class BaseDeactivation extends BaseInstances {
 		]);
 	}
 
+	/** Option dùng chung cho cả mạng multisite (update_site_option()). Website thường: giống option bình thường. */
+	public function networkOptions(): array {
+		$prefix = $this->funcs->_getAppShortName();
+
+		return [$prefix . '_db_state', $prefix . '_app_key']; // Migration::autoMigrate(), Funcs::_siteAppKey().
+	}
+
 	/** Tên đầy đủ (có tiền tố) của các bảng sẽ xoá. */
 	public function tables(): array {
 		return $this->migrationTables();
@@ -155,14 +162,25 @@ abstract class BaseDeactivation extends BaseInstances {
 		$cachePrefix = $this->cachePrefix();
 
 		return [
-			'options'    => $clean($this->options()),
-			'tables'     => $clean($this->tables()),
-			'user_meta'  => $clean($this->userMeta()),
+			'options'         => $clean($this->options()),
+			'network_options' => $clean($this->networkOptions()),
+			'tables'          => $clean($this->tables()),
+			'user_meta'       => $clean($this->userMeta()),
 			// Khoá transient có dạng "{prefix}.{key}": dấu "." giúp không khớp nhầm plugin có tên dài hơn.
-			'transients' => $clean([CachePrefix::keyPrefix($cachePrefix)]),
+			'transients'      => $clean([CachePrefix::keyPrefix($cachePrefix)]),
 			// wp-content/cache/{tên}.
-			'cache_dirs' => $cachePrefix === '' ? [] : [CachePrefix::base($cachePrefix)],
+			'cache_dirs'      => $cachePrefix === '' ? [] : [CachePrefix::base($cachePrefix)],
+			// wp-content/uploads/{tên}.
+			'storage_dirs'    => $this->storageDirs(),
 		];
+	}
+
+	/** Thư mục storage nằm trong uploads (xem WPSP::storagePath()). Storage trong plugin tự mất khi xoá plugin. */
+	protected function storageDirs(): array {
+		$uploads = defined('UPLOADS') && !is_multisite() ? ABSPATH . UPLOADS : WP_CONTENT_DIR . '/uploads';
+		$storage = $this->funcs->_getStoragePath();
+
+		return dirname($storage) === $this->funcs->_normalizePath(rtrim($uploads, '/\\')) ? [basename($storage)] : [];
 	}
 
 	/** Prefix mà cache của plugin đang dùng thật. */

@@ -2,6 +2,8 @@
 
 namespace WPSPCORE\App\WordPress\WPRoles;
 
+use WPSPCORE\App\Traits\TranslatableTrait;
+
 /**
  * Quản lý vai trò và quyền (capability) do người dùng tạo trong giao diện của plugin.
  *
@@ -11,6 +13,8 @@ namespace WPSPCORE\App\WordPress\WPRoles;
  * Class không kiểm tra quyền của người gọi: nơi gọi phải tự kiểm tra manage_options + nonce.
  */
 class RoleManager {
+
+	use TranslatableTrait;
 
 	public function __construct(protected string $prefix) {}
 
@@ -42,11 +46,11 @@ class RoleManager {
 		$this->assertSlug($slug);
 
 		if (wp_roles()->is_role($slug)) {
-			throw new \InvalidArgumentException('Vai trò "' . $slug . '" đã tồn tại.');
+			throw new \InvalidArgumentException($this->trans('The role ":name" already exists.', ['name' => $slug]));
 		}
 
 		if (!add_role($slug, $displayName, ['read' => true])) {
-			throw new \InvalidArgumentException('Không tạo được vai trò "' . $slug . '".');
+			throw new \InvalidArgumentException($this->trans('The role ":name" could not be created.', ['name' => $slug]));
 		}
 
 		$this->remember('roles', $slug);
@@ -55,16 +59,16 @@ class RoleManager {
 	/** @throws \InvalidArgumentException */
 	public function deleteRole(string $slug): void {
 		if (!in_array($slug, $this->store()['roles'], true)) {
-			throw new \InvalidArgumentException('Chỉ xóa được vai trò tạo tại đây, không xóa được "' . $slug . '".');
+			throw new \InvalidArgumentException($this->trans('Only roles created here can be deleted, not ":name".', ['name' => $slug]));
 		}
 
 		if ($slug === get_option('default_role')) {
-			throw new \InvalidArgumentException('"' . $slug . '" đang là vai trò mặc định của thành viên mới.');
+			throw new \InvalidArgumentException($this->trans('":name" is the default role of new members.', ['name' => $slug]));
 		}
 
 		// Xóa vai trò đang có người dùng sẽ làm họ mất hết quyền.
 		if (get_users(['role' => $slug, 'number' => 1, 'fields' => 'ID'])) {
-			throw new \InvalidArgumentException('Vai trò "' . $slug . '" vẫn còn người dùng, hãy chuyển họ sang vai trò khác trước.');
+			throw new \InvalidArgumentException($this->trans('The role ":name" still has users. Move them to another role first.', ['name' => $slug]));
 		}
 
 		remove_role($slug);
@@ -109,12 +113,12 @@ class RoleManager {
 		$this->assertSlug($capability);
 
 		if (in_array($capability, array_column($this->capabilities(), 'name'), true) || wp_roles()->is_role($capability)) {
-			throw new \InvalidArgumentException('Quyền "' . $capability . '" đã tồn tại.');
+			throw new \InvalidArgumentException($this->trans('The capability ":name" already exists.', ['name' => $capability]));
 		}
 
 		$object = get_role($role);
 		if (!$object) {
-			throw new \InvalidArgumentException('Vai trò "' . $role . '" không tồn tại.');
+			throw new \InvalidArgumentException($this->trans('The role ":name" does not exist.', ['name' => $role]));
 		}
 
 		$object->add_cap($capability);
@@ -124,7 +128,7 @@ class RoleManager {
 	/** @throws \InvalidArgumentException */
 	public function deleteCapability(string $capability): void {
 		if (!in_array($capability, $this->store()['capabilities'], true)) {
-			throw new \InvalidArgumentException('Chỉ xóa được quyền tạo tại đây, không xóa được "' . $capability . '".');
+			throw new \InvalidArgumentException($this->trans('Only capabilities created here can be deleted, not ":name".', ['name' => $capability]));
 		}
 
 		foreach (array_keys(wp_roles()->roles) as $slug) {
@@ -143,7 +147,7 @@ class RoleManager {
 
 	protected function assertSlug(string $slug): void {
 		if (!preg_match('/^[a-z][a-z0-9_-]{1,59}$/D', $slug)) {
-			throw new \InvalidArgumentException('Tên chỉ gồm chữ thường, số, "_" hoặc "-", bắt đầu bằng chữ và dài 2-60 ký tự.');
+			throw new \InvalidArgumentException($this->trans('The name must have 2-60 characters: lowercase letters, numbers, "_" or "-", starting with a letter.'));
 		}
 	}
 

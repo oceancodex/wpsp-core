@@ -44,6 +44,25 @@ class AppServiceProvider extends ServiceProvider {
 		$this->callAfterResolving('blade.compiler', fn($blade) => $blade->prepareStringsForCompilationUsing(
 			fn($value) => preg_replace('/(?<![\w\\\\>:$])__\s*\(/', '\\WPSPCORE\\App\\View\\Translation::get(', $value)
 		));
+
+		$this->useLivewireNamespace();
+	}
+
+	/**
+	 * Livewire tìm và tạo component class trong "App\Livewire", namespace này không có trong plugin nên component
+	 * vừa tạo bằng make:livewire không tìm thấy được. Chưa cấu hình riêng thì dùng "{Namespace của plugin}\App\Livewire".
+	 */
+	protected function useLivewireNamespace(): void {
+		$config = $this->app['config'];
+
+		if ($config->get('livewire.class_namespace') !== 'App\\Livewire') return;
+
+		// getNamespace() đọc composer.json, bản phát hành có thể không còn tệp đó nên ưu tiên "funcs".
+		$namespace = $this->app->bound('funcs')
+			? $this->app['funcs']->_getRootNamespace() . '\\App\\'
+			: $this->app->getNamespace();
+
+		$config->set('livewire.class_namespace', $namespace . 'Livewire');
 	}
 
 	/**
@@ -92,9 +111,11 @@ class AppServiceProvider extends ServiceProvider {
 	protected function renameAppNamespace(): void {
 		$rename = function(string $file) {
 			$code = file_get_contents($file);
-			$new  = preg_replace(
-				'/(?<![\w\\\\])(\\\\?)App\\\\(?=[A-Z])/',
-				'${1}' . addcslashes($this->app->getNamespace(), '\\'),
+			// Trong mã PHP là App\Models, còn trong chuỗi (config/livewire.php, config/lighthouse.php...) có thể là 'App\\Models':
+			// giữ đúng số dấu "\" của chỗ đó.
+			$new  = preg_replace_callback(
+				'/(?<![\w\\\\])(\\\\{0,2})App(\\\\{1,2})(?=[A-Z])/',
+				fn($match) => $match[1] . str_replace('\\', $match[2], $this->app->getNamespace()),
 				$code
 			);
 

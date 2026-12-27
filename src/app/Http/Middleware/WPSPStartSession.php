@@ -22,6 +22,11 @@ class WPSPStartSession {
 	public bool $sessionExisted = false;
 
 	/**
+	 * Session chỉ nằm trong bộ nhớ vì không đọc được nơi lưu (xem useMemorySession()).
+	 */
+	public bool $memoryOnly = false;
+
+	/**
 	 * Start session and attach to request, then set request to auth factory.
 	 * This middleware is safe to run for REST/API requests.
 	 *
@@ -34,6 +39,7 @@ class WPSPStartSession {
 	public function handle(Request $request, Closure $next, $args = []) {
 		$this->hadSessionCookie = false;
 		$this->sessionExisted   = false;
+		$this->memoryOnly       = false;
 
 		// Bỏ qua hoàn toàn với CRON / CLI / WP loopback
 		if ($args['funcs']->_isWPInternalRequest($request)) {
@@ -132,9 +138,34 @@ class WPSPStartSession {
 			$request->setLaravelSession($session);
 		}
 		catch (\Throwable $e) {
-			return $next($request);
+			$this->useMemorySession($request, $args['funcs'], $e);
 		}
 
 		return $next($request);
 	}
+
+	/**
+	 * Không đọc được session (chưa có bảng "sessions", mất kết nối Redis...): dùng session trong bộ nhớ, chỉ sống trong
+	 * request này. Nhờ vậy $request->session() vẫn chạy, và quản trị viên vẫn mở được trang quản trị để sửa lỗi.
+	 */
+	private function useMemorySession(Request $request, $funcs, \Throwable $e): void {
+		error_log('[' . $funcs->_getMainBaseName() . '] Session: ' . ($e->getPrevious() ?? $e)->getMessage());
+
+		$this->memoryOnly       = true;
+		$this->hadSessionCookie = false;
+		$this->sessionExisted   = false;
+
+		try {
+			$app     = $funcs->_getApplication();
+			$manager = $app->make('session');
+			$session = $manager->driver('array');
+			$session->start();
+
+			$manager->setDefaultDriver('array');
+			$app->instance('session.store', $session);
+			$request->setLaravelSession($session);
+		}
+		catch (\Throwable) {}
+	}
+
 }

@@ -28,6 +28,7 @@ use WPSPCORE\App\Routes\RouteRegexParser;
  * @method static string getRoutesPath($path = null)
  * @method static string getResourcesPath($path = null)
  * @method static string getStoragePath($path = null)
+ * @method static string|null getStorageUrl($path = null)
  * @method static string getDatabasePath($path = null)
  * @method static string getMigrationPath($path = null)
  *
@@ -256,6 +257,56 @@ class Funcs extends BaseInstances {
 		return $this->_env('APP_SHORT_NAME', true) ?: $this->_config('app.short_name');
 	}
 
+	/** Option chứa khoá mã hoá riêng của website này (xem _siteAppKey()). */
+	public function _siteAppKeyOption() {
+		return $this->_getAppShortName() . '_app_key';
+	}
+
+	/**
+	 * Khoá mã hoá (config "app.key") riêng của từng website.
+	 *
+	 * Khoá trong .env nằm trong tệp zip phát hành, nên ai có tệp zip cũng biết khoá của mọi website dùng plugin.
+	 * Vì vậy mỗi website tự tạo một khoá ngẫu nhiên và giữ trong CSDL. Thứ tự ưu tiên:
+	 *
+	 * 1. Hằng {PREFIX_ENV}APP_KEY trong wp-config.php.
+	 * 2. Khoá đã lưu trong CSDL, chưa có thì tạo mới.
+	 * 3. $envKey, khi chạy không có WordPress (public/index.php, PHPUnit).
+	 */
+	public function _siteAppKey($envKey = null) {
+		global $wpdb;
+
+		$constant = $this->_getPrefixEnv() . 'APP_KEY';
+		if (defined($constant) && constant($constant)) {
+			return constant($constant);
+		}
+
+		if (!$wpdb || !function_exists('get_site_option')) {
+			return $envKey;
+		}
+
+		$option = $this->_siteAppKeyOption();
+		if (is_string($key = get_site_option($option)) && $key !== '') {
+			return $key;
+		}
+
+		// Đọc thẳng CSDL trước khi tạo: object cache có thể trả lời sai là "chưa có", và ghi đè khoá thì mọi dữ liệu
+		// đã mã hoá sẽ không đọc lại được.
+		$stored = is_multisite()
+			? $wpdb->get_var($wpdb->prepare("SELECT meta_value FROM $wpdb->sitemeta WHERE meta_key = %s AND site_id = %d", $option, get_current_network_id()))
+			: $wpdb->get_var($wpdb->prepare("SELECT option_value FROM $wpdb->options WHERE option_name = %s", $option));
+		if ($stored) {
+			return $stored;
+		}
+
+		$key = 'base64:' . base64_encode(random_bytes(32));
+
+		if ($wpdb->last_error === '') {
+			update_site_option($option, $key);
+		}
+
+		return $key;
+	}
+
 	public function _getMainBaseName() {
 		return basename($this->_getMainPath());
 	}
@@ -309,8 +360,32 @@ class Funcs extends BaseInstances {
 		return $this->_getMainPath() . '/resources' . ($path ? '/' . ltrim($path, '/\\') : '');
 	}
 
+	/** Lấy theo ứng dụng đang chạy, nên storagePath() và useStoragePath() trong WPSP.php có tác dụng ở mọi nơi. */
 	public function _getStoragePath($path = null) {
-		return $this->_getMainPath() . '/storage' . ($path ? '/' . ltrim($path, '/\\') : '');
+		$WPSP    = $this->_getWPSP();
+		$storage = $WPSP?->application?->storagePath() ?? $WPSP?->storagePath() ?? $this->_getMainPath() . '/storage';
+
+		return $this->_normalizePath(rtrim($storage, '/\\') . ($path ? '/' . ltrim($path, '/\\') : ''));
+	}
+
+	/** URL của tệp trong storage. Trả về null khi storage không mở được từ trình duyệt (vd: nằm trong thư mục plugin). */
+	public function _getStorageUrl($path = null) {
+		if (!defined('WP_CONTENT_DIR') || !function_exists('content_url')) {
+			return null;
+		}
+
+		$slashes = fn($path) => rtrim(str_replace('\\', '/', $path), '/');
+		$content = $slashes(WP_CONTENT_DIR) . '/';
+		$file    = $slashes($this->_getStoragePath($path));
+
+		if (!str_starts_with($file, $content) || str_starts_with($file, $slashes($this->_getMainPath()) . '/')) {
+			return null;
+		}
+
+		$url = content_url(substr($file, strlen($content)));
+
+		// Trong artisan, cron: is_ssl() luôn false (xem _getMainUrl()).
+		return str_starts_with(home_url(), 'https://') ? set_url_scheme($url, 'https') : $url;
 	}
 
 	public function _getDatabasePath($path = null) {
@@ -1052,7 +1127,7 @@ class Funcs extends BaseInstances {
 					break;
 				case 'FrontPages':
 				case 'RewriteFrontPages':
-					$finalUrl = home_url($finalUrl);
+					$finalUrl = home_url($this->_usesIndexPermalinks() ? '/index.php/' . ltrim($finalUrl, '/\\') : $finalUrl);
 					break;
 			}
 		}
@@ -1653,17 +1728,22 @@ class Funcs extends BaseInstances {
 	 *
 	 * Cần khi site nằm trong thư mục con (https://site.com/blog) hoặc là site con của multisite dạng thư mục:
 	 * REQUEST_URI có "/blog" ở đầu, còn route khai báo thì không, nên so khớp trực tiếp sẽ luôn trượt → 404.
-	 * Site nằm ở gốc tên miền: trả về nguyên vẹn.
+	 * Bỏ luôn "/index.php" của đường dẫn tĩnh dạng "/index.php/%postname%/": "/index.php/login" → "/login".
 	 */
 	public function _stripHomePath(string $requestUri): string {
 		$home = function_exists('home_url') ? rtrim((string)parse_url(home_url(), PHP_URL_PATH), '/') : '';
 
 		// Phải hết đúng một đoạn đường dẫn: "/blog" không được cắt nhầm vào "/blog-moi/login".
-		if ($home === '' || !preg_match('#^' . preg_quote($home, '#') . '(?=$|[/?])#i', $requestUri)) {
-			return $requestUri;
+		if ($home !== '' && preg_match('#^' . preg_quote($home, '#') . '(?=$|[/?])#i', $requestUri)) {
+			$requestUri = '/' . ltrim(substr($requestUri, strlen($home)), '/');
 		}
 
-		return '/' . ltrim(substr($requestUri, strlen($home)), '/');
+		return preg_replace('#^/+index\.php/+(?=[^?])#i', '/', $requestUri);
+	}
+
+	/** Website dùng đường dẫn tĩnh dạng "/index.php/%postname%/" (máy chủ không có rewrite): URL phải có "/index.php". */
+	public function _usesIndexPermalinks(): bool {
+		return function_exists('get_option') && str_starts_with((string)get_option('permalink_structure'), '/index.php/');
 	}
 
 	public function _formatBytes(int $bytes, int $precision = 2): string {
@@ -1926,29 +2006,27 @@ class Funcs extends BaseInstances {
 				$interval = $now->diff($date);
 				$isPast = $date < $now;
 
-				// Kiểm tra ngôn ngữ (mặc định tiếng Việt hoặc có thể tùy biến)
-				$locale = $this->_config('app.locale') ?? 'vi';
-				$suffix = $isPast ? 'trước' : 'sau';
-				if ($locale === 'en') {
-					$suffix = $isPast ? 'ago' : 'from now';
+				// WordPress có sẵn bản dịch của mọi ngôn ngữ, vd: "2 giờ trước".
+				if (function_exists('human_time_diff')) {
+					return sprintf($isPast ? __('%s ago') : __('%s from now'), human_time_diff($date->getTimestamp(), $now->getTimestamp()));
 				}
 
 				// Tính toán khoảng cách thời gian tương đối
 				if ($interval->y > 0) {
-					$time = $interval->y . ($locale === 'en' ? ' year(s)' : ' năm');
+					$time = $interval->y . ' year(s)';
 				} elseif ($interval->m > 0) {
-					$time = $interval->m . ($locale === 'en' ? ' month(s)' : ' tháng');
+					$time = $interval->m . ' month(s)';
 				} elseif ($interval->d > 0) {
-					$time = $interval->d . ($locale === 'en' ? ' day(s)' : ' ngày');
+					$time = $interval->d . ' day(s)';
 				} elseif ($interval->h > 0) {
-					$time = $interval->h . ($locale === 'en' ? ' hour(s)' : ' giờ');
+					$time = $interval->h . ' hour(s)';
 				} elseif ($interval->i > 0) {
-					$time = $interval->i . ($locale === 'en' ? ' minute(s)' : ' phút');
+					$time = $interval->i . ' minute(s)';
 				} else {
-					return $locale === 'en' ? 'Just now' : 'Vừa xong';
+					return 'Just now';
 				}
 
-				return $locale === 'en' ? "$time $suffix" : "$time $suffix";
+				return $time . ($isPast ? ' ago' : ' from now');
 			}
 			catch (\Throwable $fallbackEx) {
 				// Nếu PHP thuần cũng lỗi, trả về message lỗi gốc của Carbon

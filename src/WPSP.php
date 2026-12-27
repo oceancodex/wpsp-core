@@ -30,10 +30,13 @@ use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
 use WPSPCORE\App\Support\SharedState;
+use WPSPCORE\App\Traits\StoragePathTrait;
 use WPSPCORE\App\View\Directives\adminpagemetaboxes;
 use WPSPCORE\App\View\PackageTranslations;
 
 abstract class WPSP extends BaseInstances {
+
+	use StoragePathTrait;
 
 	/** @var null|Application|Container */
 	public $application = null;
@@ -201,7 +204,7 @@ abstract class WPSP extends BaseInstances {
 		$this->application->useLangPath($this->mainPath . '/lang');
 		$this->application->useConfigPath($this->mainPath . '/config');
 		$this->application->usePublicPath($this->mainPath . '/public');
-		$this->application->useStoragePath($this->mainPath . '/storage');
+		$this->application->useStoragePath($this->storagePath());
 		$this->application->useDatabasePath($this->mainPath . '/database');
 		$this->application->useBootstrapPath($this->mainPath . '/bootstrap');
 		$this->application->useEnvironmentPath($this->mainPath);
@@ -215,6 +218,11 @@ abstract class WPSP extends BaseInstances {
 		// Laravel luôn có sẵn "request" trước khi đăng ký provider. Thiếu nó, package nào dùng tới "url"
 		// ngay trong register() (vd: nwidart/laravel-modules) sẽ làm sập cả site lẫn artisan.
 		$this->application->instance('request', $this->request);
+
+		// Provider của core cần biết namespace của plugin ngay trong register().
+		if ($this->funcs) {
+			$this->application->instance('funcs', $this->funcs);
+		}
 
 		// Cần config để biết có bật không, và phải xong trước khi provider của package chạy.
 		$this->application->afterBootstrapping(LoadConfiguration::class, fn($app) => PackageTranslations::load($app));
@@ -459,6 +467,7 @@ abstract class WPSP extends BaseInstances {
 					'initial_id'   => $session->getId(),
 					'initial_hash' => $this->sessionPayloadHash($session),
 					'token_seen'   => false,
+					'memory_only'  => $middleware->memoryOnly,
 				];
 			}
 		}
@@ -489,6 +498,14 @@ abstract class WPSP extends BaseInstances {
 			$session = $this->request->session();
 		}
 
+		// Không đọc được nơi lưu session (xem WPSPStartSession): giữ nguyên cookie session đang có ở trình duyệt.
+		if (!empty($this->sessionState['memory_only'])) {
+			$this->emitCookies($this->buildQueuedCookies());
+			(fn() => $this->started = false)->call($session);
+
+			return;
+		}
+
 		// 2. Lazy session: khách chưa có session và request không dùng tới session
 		//    → không ghi database, không gửi Set-Cookie (page cache / CDN cache được trang).
 		if (!$this->shouldPersistSession($session, $output)) {
@@ -509,7 +526,16 @@ abstract class WPSP extends BaseInstances {
 		}
 
 		// 3. Persist dữ liệu session xuống database
-		$session->save();
+		try {
+			$session->save();
+		}
+		catch (\Throwable $e) {
+			// Nội dung trang đã có: không để lỗi lưu session làm hỏng trang.
+			error_log('[' . $this->funcs->_getMainBaseName() . '] Session: ' . ($e->getPrevious() ?? $e)->getMessage());
+			$this->emitCookies($this->buildQueuedCookies());
+
+			return;
+		}
 
 		// 4. Ghi Cookie mới nhất (bao gồm cả Session ID mới sau khi logout/login) ra client
 		$this->emitCookies($this->buildSessionCookies($session));

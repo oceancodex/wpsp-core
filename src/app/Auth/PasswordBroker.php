@@ -2,10 +2,14 @@
 
 namespace WPSPCORE\App\Auth;
 
+use WPSPCORE\App\Traits\TranslatableTrait;
+
 /**
  * Đặt lại mật khẩu bằng cơ chế có sẵn của WordPress (key 1 lần, có hạn dùng), nhưng liên kết trỏ về trang của plugin.
  */
 class PasswordBroker {
+
+	use TranslatableTrait;
 
 	/** @param \Closure $url fn(string $key, string $email): string */
 	public function __construct(protected \Closure $url) {}
@@ -22,10 +26,9 @@ class PasswordBroker {
 		$message = function($message, $key, $login, $data) {
 			$site = wp_specialchars_decode(get_option('blogname'), ENT_QUOTES);
 
-			return "Xin chào {$data->display_name},\n\n"
-				. "Có người vừa yêu cầu đặt lại mật khẩu cho tài khoản của bạn tại {$site}. "
-				. "Nếu không phải bạn, hãy bỏ qua email này.\n\n"
-				. "Để đặt lại mật khẩu, hãy mở liên kết sau:\n\n"
+			return $this->trans('Hello :name,', ['name' => $data->display_name]) . "\n\n"
+				. $this->trans('Someone has requested a password reset for your account at :site. If this was not you, ignore this email.', ['site' => $site]) . "\n\n"
+				. $this->trans('Open this link to reset your password:') . "\n\n"
 				. ($this->url)($key, $data->user_email) . "\n";
 		};
 

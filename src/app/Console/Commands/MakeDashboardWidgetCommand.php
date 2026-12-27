@@ -53,7 +53,7 @@ class MakeDashboardWidgetCommand extends Command {
 		$createView = $createView ?? $this->option('view');
 
 		// Kiểm tra chuỗi hợp lệ.
-//		$this->validateClassName($className);
+		$this->validateSlug($widget_id, 'widget_id');
 
 		// Kiểm tra tồn tại.
 		$classPath      = $mainPath . '/app/WordPress/DashboardWidgets/' . $className . '.php';

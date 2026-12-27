@@ -66,7 +66,11 @@ abstract class BaseBlock extends BaseInstances {
 			elseif ($this->funcs->_isWPDebug() && is_admin() && current_user_can('manage_options')) {
 				// Thư mục build không nằm trong git → nhắc dev build, thay vì block âm thầm biến mất.
 				add_action('admin_notices', function() use ($name) {
-					echo '<div class="notice notice-warning"><p>Block <code>' . esc_html($name) . '</code> chưa được build. Hãy chạy <code>npm run blocks-build</code> trong thư mục plugin.</p></div>';
+					echo '<div class="notice notice-warning"><p>' . sprintf(
+						esc_html($this->funcs->_trans('Block %1$s has not been built. Run %2$s in the plugin folder.', [], true)),
+						'<code>' . esc_html($name) . '</code>',
+						'<code>npm run blocks-build</code>'
+					) . '</p></div>';
 				});
 			}
 		}

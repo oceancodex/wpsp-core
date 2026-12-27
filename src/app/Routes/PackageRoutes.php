@@ -10,7 +10,11 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * Route do package Laravel tự đăng ký (Livewire, MCP, Telescope...) nằm trong Router của Laravel,
  * WordPress không biết tới nên trả 404. Lớp này chuyển các request khớp config('app.package_routes')
- * sang HTTP Kernel của Laravel. Mặc định danh sách rỗng: không mở thêm địa chỉ nào.
+ * sang HTTP Kernel của Laravel. Mẫu nào không có route thật (package chưa cài) thì WordPress xử lý như bình thường.
+ *
+ * Mỗi mục trong danh sách là:
+ * - 'livewire*'                       ai cũng truy cập được, quyền do package tự kiểm tra.
+ * - 'telescope*' => 'manage_options'  chỉ user WordPress có quyền này; sau đó package vẫn tự kiểm tra thêm quyền của nó.
  */
 class PackageRoutes {
 
@@ -24,15 +28,16 @@ class PackageRoutes {
 	}
 
 	public function dispatch(): void {
-		$patterns = array_filter((array)$this->funcs->_config('app.package_routes', []));
+		$patterns = $this->patterns();
 
 		if (!$patterns || is_admin()) return;
 
 		$this->funcs->_withContext(function() use ($patterns) {
 			$app     = $this->funcs->_getApplication();
 			$request = $app['request'];
+			$matched = array_filter($patterns, fn($pattern) => $request->is($pattern), ARRAY_FILTER_USE_KEY);
 
-			if (!$request->is(...$patterns)) return;
+			if (!$matched) return;
 
 			// Không có route thật thì để WordPress xử lý tiếp như bình thường.
 			try {
@@ -42,10 +47,43 @@ class PackageRoutes {
 				return;
 			}
 
+			// Nhiều mẫu cùng khớp thì phải có đủ quyền của tất cả.
+			foreach (array_filter($matched) as $capability) {
+				if (!current_user_can($capability)) {
+					$this->deny($request);
+				}
+			}
+
 			$app->make(Kernel::class)->handle($request)->send();
 
 			exit; // Session được lưu và terminate() được gọi khi kết thúc request, xem WPSP::handleRequest().
 		});
+	}
+
+	/** @return array<string, string|null> [mẫu URL => quyền WordPress cần có] */
+	protected function patterns(): array {
+		$patterns = [];
+
+		foreach ((array)$this->funcs->_config('app.package_routes', []) as $key => $value) {
+			if (is_string($key)) {
+				if ($value !== false) $patterns[$key] = $value; // false: tắt mẫu này.
+			}
+			elseif (is_string($value) && $value !== '') {
+				$patterns[$value] ??= null;
+			}
+		}
+
+		return $patterns;
+	}
+
+	/** Chưa đăng nhập: chuyển tới trang đăng nhập của WordPress. Đã đăng nhập mà thiếu quyền: báo lỗi 403. */
+	protected function deny($request): never {
+		if (!is_user_logged_in() && $request->isMethod('GET') && !$request->expectsJson()) {
+			auth_redirect();
+		}
+
+		wp_die(\__('Sorry, you are not allowed to access this page.'), 403);
+		exit;
 	}
 
 	/**

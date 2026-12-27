@@ -2406,7 +2406,7 @@ trait RouteTrait {
 			$model = is_scalar($id) && $id !== '' ? $className::find($id) : null;
 
 			if (!$model && !$param->allowsNull()) {
-				$this->abortWithStatus('Không tìm thấy dữ liệu.', 404, '404 - Not Found');
+				$this->abortWithStatus($this->funcs->_trans('Data not found.', [], true), 404, '404 - Not Found');
 			}
 
 			return [true, $model];

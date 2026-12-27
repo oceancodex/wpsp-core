@@ -391,8 +391,8 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: 401 - Chưa xác thực</h1><p>'.esc_html($message).'</p>',
-			'ERROR: 401 - Chưa xác thực',
+			'<h1>ERROR: 401 - ' . $this->funcs->_trans('Unauthenticated', [], true) . '</h1><p>'.esc_html($message).'</p>',
+			'ERROR: 401 - ' . $this->funcs->_trans('Unauthenticated', [], true),
 			[
 				'response'  => 401,
 				'back_link' => true,
@@ -438,8 +438,8 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: 403 - Truy cập bị từ chối</h1><p>'.esc_html($message).'</p>',
-			'ERROR: 403 - Truy cập bị từ chối',
+			'<h1>ERROR: 403 - ' . $this->funcs->_trans('Access denied', [], true) . '</h1><p>'.esc_html($message).'</p>',
+			'ERROR: 403 - ' . $this->funcs->_trans('Access denied', [], true),
 			[
 				'response'  => 403,
 				'back_link' => true,
@@ -492,7 +492,7 @@ class Handler extends BaseInstances {
 				echo $this->funcs->view($viewName, [
 					'message' => $message,
 					'code'    => $statusCode,
-					'status'  => 'Lỗi HTTP',
+					'status'  => $this->funcs->_trans('HTTP error', [], true),
 				]);
 				exit;
 			}
@@ -501,7 +501,7 @@ class Handler extends BaseInstances {
 				echo $this->funcs->view('errors.default', [
 					'message' => $message,
 					'code'    => $statusCode,
-					'status'  => 'Lỗi HTTP',
+					'status'  => $this->funcs->_trans('HTTP error', [], true),
 				]);
 				exit;
 			}
@@ -511,8 +511,8 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: '.$statusCode.' - Lỗi HTTP</h1><p>'.esc_html($message).'</p>',
-			'ERROR: '.$statusCode.' - Lỗi HTTP',
+			'<h1>ERROR: '.$statusCode.' - ' . $this->funcs->_trans('HTTP error', [], true) . '</h1><p>'.esc_html($message).'</p>',
+			'ERROR: '.$statusCode.' - ' . $this->funcs->_trans('HTTP error', [], true),
 			[
 				'response'  => $statusCode,
 				'back_link' => true,
@@ -560,10 +560,10 @@ class Handler extends BaseInstances {
 			// Sử dụng view.
 			try {
 				echo $this->funcs->view('errors.default', [
-					'message'      => 'Vui lòng kiểm tra lại dữ liệu theo thông tin bên dưới:',
+					'message'      => $this->funcs->_trans('Please check your data:', [], true),
 					'code'         => 422,
 					'errorMessage' => $errorList,
-					'status'       => 'Dữ liệu không hợp lệ',
+					'status'       => $this->funcs->_trans('Invalid data', [], true),
 				]);
 				exit;
 			}
@@ -572,8 +572,8 @@ class Handler extends BaseInstances {
 
 			// Sử dụng wp_die.
 			wp_die(
-				'<h1>ERROR: 422 - Dữ liệu không hợp lệ</h1><p>'.$errorList.'</p>',
-				'ERROR: 422 - Dữ liệu không hợp lệ',
+				'<h1>ERROR: 422 - ' . $this->funcs->_trans('Invalid data', [], true) . '</h1><p>'.$errorList.'</p>',
+				'ERROR: 422 - ' . $this->funcs->_trans('Invalid data', [], true),
 				[
 					'response'  => 422,
 					'back_link' => true,
@@ -623,8 +623,8 @@ class Handler extends BaseInstances {
 
 		// Sử dụng wp_die.
 		wp_die(
-			'<h1>ERROR: 404 - Không tìm thấy bản ghi</h1><p>'.esc_html($message).'</p>',
-			'ERROR: 404 - Không tìm thấy bản ghi',
+			'<h1>ERROR: 404 - ' . $this->funcs->_trans('Record not found', [], true) . '</h1><p>'.esc_html($message).'</p>',
+			'ERROR: 404 - ' . $this->funcs->_trans('Record not found', [], true),
 			[
 				'response'  => 404,
 				'back_link' => true,
@@ -673,7 +673,7 @@ class Handler extends BaseInstances {
 							'type' => 'QueryException',
 						],
 					],
-					'message' => 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
+					'message' => $this->funcs->_trans('A system error has occurred. Please try again later or contact the administrator.', [], true),
 				], 500);
 			}
 
@@ -701,8 +701,8 @@ class Handler extends BaseInstances {
 
 			// Sử dụng wp_die.
 			wp_die(
-				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>'.esc_html($message).'</p>',
-				'ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu',
+				'<h1>ERROR: 500 - ' . $this->funcs->_trans('Database query error', [], true) . '</h1><p>'.esc_html($message).'</p>',
+				'ERROR: 500 - ' . $this->funcs->_trans('Database query error', [], true),
 				[
 					'response'  => 500,
 					'back_link' => true,
@@ -715,9 +715,9 @@ class Handler extends BaseInstances {
 			// Sử dụng view.
 			try {
 				echo $this->funcs->view('errors.default', [
-					'message' => 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.',
+					'message' => $this->funcs->_trans('A system error has occurred. Please try again later or contact the administrator.', [], true),
 					'code'    => 500,
-					'status'  => 'Lỗi hệ thống',
+					'status'  => $this->funcs->_trans('System error', [], true),
 				]);
 				exit;
 			}
@@ -726,8 +726,8 @@ class Handler extends BaseInstances {
 
 			// Sử dụng wp_die.
 			wp_die(
-				'<h1>ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu</h1><p>Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau hoặc liên hệ quản trị viên.</p>',
-				'ERROR: 500 - Lỗi truy vấn cơ sở dữ liệu',
+				'<h1>ERROR: 500 - ' . $this->funcs->_trans('Database query error', [], true) . '</h1><p>' . $this->funcs->_trans('A system error has occurred. Please try again later or contact the administrator.', [], true) . '</p>',
+				'ERROR: 500 - ' . $this->funcs->_trans('Database query error', [], true),
 				[
 					'response'  => 500,
 					'back_link' => true,
