@@ -442,6 +442,9 @@ trait RouteTrait {
 				$instance = $this->containerMake($class);
 				$method   = method_exists($instance, $mw['method']) ? $mw['method'] : 'handle';
 
+				// terminate() chạy sau khi trang đã gửi xong, như Laravel.
+				$this->funcs->_getWPSP()?->rememberTerminable($instance, $request);
+
 				$res = $this->callWithContainer([$instance, $method], [
 					'request' => $request,
 					'next'    => $next,

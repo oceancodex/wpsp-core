@@ -54,7 +54,13 @@ class PackageRoutes {
 				}
 			}
 
-			$app->make(Kernel::class)->handle($request)->send();
+			$kernel   = $app->make(Kernel::class);
+			$response = $kernel->handle($request);
+
+			// terminate() của middleware cần đúng request và response này, xem WPSP::terminateRequest().
+			$this->funcs->_getWPSP()->rememberKernelResponse($kernel, $request, $response);
+
+			$response->send();
 
 			exit; // Session được lưu và terminate() được gọi khi kết thúc request, xem WPSP::handleRequest().
 		});

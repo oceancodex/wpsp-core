@@ -48,6 +48,16 @@ abstract class WPSP extends BaseInstances {
 	public $middlewares = [];
 
 	/**
+	 * Middleware có terminate() đã chạy ở route của WPSP trong request này.
+	 *
+	 * @var array<class-string, \Illuminate\Http\Request>
+	 */
+	private array $terminableMiddlewares = [];
+
+	/** @var array{0: \Illuminate\Contracts\Http\Kernel, 1: \Illuminate\Http\Request, 2: \Symfony\Component\HttpFoundation\Response}|null */
+	private ?array $handledByKernel = null;
+
+	/**
 	 * Cache user WordPress đã hydrate, key = "{modelClass}#{ID}".
 	 * Dùng property thay vì static var để không dùng chung giữa các plugin.
 	 */
@@ -225,7 +235,13 @@ abstract class WPSP extends BaseInstances {
 		}
 
 		// Cần config để biết có bật không, và phải xong trước khi provider của package chạy.
-		$this->application->afterBootstrapping(LoadConfiguration::class, fn($app) => PackageTranslations::load($app));
+		$this->application->afterBootstrapping(LoadConfiguration::class, function($app) {
+			// Laravel vừa đổi múi giờ của PHP theo config('app.timezone'). WordPress và mọi plugin khác cần PHP luôn ở UTC,
+			// nên trả lại UTC. config('app.timezone') vẫn dùng để hiển thị và để tính giờ chạy của lịch (Schedule).
+			date_default_timezone_set('UTC');
+
+			PackageTranslations::load($app);
+		});
 
 		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
 		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).
@@ -385,12 +401,24 @@ abstract class WPSP extends BaseInstances {
 		$this->withContext(function() {
 			$app = $this->application;
 
-			$steps = [
-				fn() => $app['events']->dispatch(new \Illuminate\Foundation\Events\Terminating),
-				fn() => $app->make(\Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class)
-					->terminate($this->request, new \Illuminate\Http\Response('', http_response_code() ?: 200)),
-				fn() => $app->terminate(),
-			];
+			// Trang của WordPress không có object Response, middleware chỉ nhận được mã trạng thái thật.
+			$response = new \Illuminate\Http\Response('', http_response_code() ?: 200);
+			$steps    = [];
+
+			foreach ($this->terminableMiddlewares as $class => $request) {
+				$steps[] = fn() => $app->make($class)->terminate($request, $response);
+			}
+
+			if ($this->handledByKernel) {
+				// Route của package: Kernel tự gọi Terminating, terminate() của từng middleware và app()->terminate().
+				[$kernel, $request, $kernelResponse] = $this->handledByKernel;
+				$steps[] = fn() => $kernel->terminate($request, $kernelResponse);
+			}
+			else {
+				$steps[] = fn() => $app['events']->dispatch(new \Illuminate\Foundation\Events\Terminating);
+				$steps[] = fn() => $app->make(\Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class)->terminate($this->request, $response);
+				$steps[] = fn() => $app->terminate();
+			}
 
 			foreach ($steps as $step) {
 				try {
@@ -401,6 +429,18 @@ abstract class WPSP extends BaseInstances {
 				}
 			}
 		});
+	}
+
+	/** Ghi nhớ middleware của route WPSP để gọi terminate() ở cuối request. */
+	public function rememberTerminable(object $middleware, $request): void {
+		if (method_exists($middleware, 'terminate')) {
+			$this->terminableMiddlewares[$middleware::class] = $request;
+		}
+	}
+
+	/** Ghi nhớ request đã chạy qua HTTP Kernel của Laravel (xem PackageRoutes). */
+	public function rememberKernelResponse($kernel, $request, $response): void {
+		$this->handledByKernel = [$kernel, $request, $response];
 	}
 
 	/**
@@ -610,6 +650,7 @@ abstract class WPSP extends BaseInstances {
 		foreach ($this->middlewares as $middleware) {
 			$middleware = $this->application->make($middleware);
 			$middleware->handle($this->request, fn($request) => $request);
+			$this->rememberTerminable($middleware, $this->request);
 		}
 	}
 

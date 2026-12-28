@@ -169,7 +169,9 @@ class RouteRemapCommand extends Command {
 			}
 
 			if (!function_exists('is_plugin_active')) {
-				$this->error('WordPress could not be loaded. Check the database connection in wp-config.php or .env.');
+				$this->error('WordPress could not be loaded. Check that:');
+				$this->line('  - The plugin is in wp-content/plugins of a WordPress site. If its folder is a symlink, run artisan by its path inside wp-content/plugins.');
+				$this->line('  - The database connection in wp-config.php or .env is correct.');
 				return false;
 			}
 
