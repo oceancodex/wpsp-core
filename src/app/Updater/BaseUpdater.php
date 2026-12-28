@@ -18,6 +18,15 @@ abstract class BaseUpdater extends BaseInstances {
 	 */
 
 	public function init() {
+		$packageUrl = $this->packageUrl ?: $this->funcs->_config('updater.package_url');
+
+		// Chưa khai báo nơi phát hành bản cập nhật thì không kiểm tra. public/plugin.json trên website của người dùng
+		// luôn cùng phiên bản với plugin đang cài, hỏi nó chỉ tốn thêm một request.
+		if (!$packageUrl) {
+			$this->unscheduleUpdateCheck();
+			return $this;
+		}
+
 		// Disable SSL verification.
 		if (!$this->sslVerify) {
 			add_filter('puc_request_info_options-' . $this->funcs->_getTextDomain(), function($options) {
@@ -35,7 +44,7 @@ abstract class BaseUpdater extends BaseInstances {
 
 		try {
 			$updateChecker = PucFactory::buildUpdateChecker(
-				$this->packageUrl ?: $this->funcs->_config('updater.package_url') ?: $this->funcs->_getPublicUrl() . '/plugin.json',
+				$packageUrl,
 				$this->funcs->_getMainFilePath(),
 				$this->funcs->_getTextDomain(),
 				$this->checkPeriod,
@@ -50,6 +59,17 @@ abstract class BaseUpdater extends BaseInstances {
 		}
 
 		return $this;
+	}
+
+	/**
+	 * Gỡ lịch kiểm tra cập nhật do phiên bản trước của plugin để lại trong WP-Cron.
+	 */
+	private function unscheduleUpdateCheck(): void {
+		$hook = 'puc_cron_check_updates-' . $this->funcs->_getTextDomain();
+
+		if (wp_next_scheduled($hook)) {
+			wp_clear_scheduled_hook($hook);
+		}
 	}
 
 }

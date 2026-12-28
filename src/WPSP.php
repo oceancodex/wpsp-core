@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
+use WPSPCORE\App\Support\SharedEnv;
 use WPSPCORE\App\Support\SharedState;
 use WPSPCORE\App\Traits\StoragePathTrait;
 use WPSPCORE\App\View\Directives\adminpagemetaboxes;
@@ -88,6 +89,7 @@ abstract class WPSP extends BaseInstances {
 
 		// Ghi nhớ các giá trị static (phân trang, lệnh Artisan...) của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
 		SharedState::remember($this->application);
+		SharedEnv::booted();
 
 		if ($handleRequest) {
 			$this->handleRequest();
@@ -109,6 +111,7 @@ abstract class WPSP extends BaseInstances {
 
 		// Ghi nhớ các giá trị static (phân trang, lệnh Artisan...) của plugin này để khôi phục khi quay lại ngữ cảnh của nó.
 		SharedState::remember($this->application);
+		SharedEnv::booted();
 
 		return $this->application;
 	}
@@ -116,6 +119,9 @@ abstract class WPSP extends BaseInstances {
 	public function buildApplication($basePath): void {
 		// Không thừa hưởng giá trị static (vd: Paginator::useBootstrap(), lệnh Artisan của package) của plugin WPSP nạp trước.
 		SharedState::booting();
+
+		// Cũng không nhận biến trong .env của plugin WPSP nạp trước (vd: JWT_SECRET, OPENAI_API_KEY).
+		SharedEnv::booting();
 
 		// Plugin không bắt buộc có routes/original/.
 		$routes = fn($file) => is_file($path = $this->funcs->_getRoutesPath('/original/' . $file)) ? $path : null;
@@ -249,6 +255,10 @@ abstract class WPSP extends BaseInstances {
 
 			PackageTranslations::load($app);
 		});
+
+		// Ghi nhớ biến nào đến từ .env của plugin này để plugin WPSP nạp sau không nhận nhầm.
+		$env = $_ENV;
+		$this->application->afterBootstrapping(LoadEnvironmentVariables::class, fn() => SharedEnv::loaded($env, (string)$this->prefixEnv));
 
 		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
 		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).
