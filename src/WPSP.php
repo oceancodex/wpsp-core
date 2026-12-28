@@ -240,6 +240,13 @@ abstract class WPSP extends BaseInstances {
 			// nên trả lại UTC. config('app.timezone') vẫn dùng để hiển thị và để tính giờ chạy của lịch (Schedule).
 			date_default_timezone_set('UTC');
 
+			// .env không khai báo múi giờ: dùng múi giờ trong Cài đặt của WordPress. Phải lấy ở đây, không lấy trong config/app.php:
+			// config:cache sẽ giữ giá trị cũ khi đổi Cài đặt, và Laravel báo lỗi với giá trị dạng "+07:00" (khi chọn "UTC+7").
+			if ($app['config']->get('app.timezone_from_wordpress') && function_exists('wp_timezone_string')) {
+				$timezone = wp_timezone_string();
+				$app['config']->set('app.timezone', $timezone === '+00:00' ? 'UTC' : $timezone);
+			}
+
 			PackageTranslations::load($app);
 		});
 
