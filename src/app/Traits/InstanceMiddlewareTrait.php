@@ -39,8 +39,8 @@ trait InstanceMiddlewareTrait {
 	 * @param array                 $options ['only' => [...]] / ['except' => [...]]
 	 */
 	public function middleware($middleware, array $options = []) {
-		// (array)$closure = [] → Closure / string phải bọc thủ công.
-		$middlewares = ($middleware instanceof \Closure || is_string($middleware)) ? [$middleware] : (array)$middleware;
+		// Không dùng (array): (array)$closure = [], (array)new A() = các thuộc tính của A → middleware bị bỏ qua.
+		$middlewares = is_array($middleware) ? $middleware : [$middleware];
 
 		foreach ($middlewares as $m) {
 			$this->instanceMiddleware[] = [

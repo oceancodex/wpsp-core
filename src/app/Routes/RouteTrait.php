@@ -262,8 +262,9 @@ trait RouteTrait {
 	 * Chỉ trả true khi KHÔNG thể là block: đúng 2 phần tử key 0/1, phần tử sau KHÔNG
 	 * phải class, và:
 	 * - phần tử đầu là class tồn tại, phần tử sau là method của class đó; hoặc
-	 * - phần tử đầu là 'can:...' / 'throttle:...' (dạng [middleware, 'handle'] do
-	 *   BaseRoute / RouteData chuẩn hoá ra).
+	 * - phần tử sau là 'handle' (dạng [middleware, 'handle'] do BaseRoute / RouteData chuẩn hoá ra).
+	 *
+	 * ['can:a', 'can:b'] là block gồm hai middleware, không phải middleware lá.
 	 * Một block [A, 'x'] với 'x' không phải class thì vốn đã luôn FAIL,
 	 * nên nhận diện này không làm thay đổi route nào đang chạy đúng.
 	 */
@@ -278,11 +279,7 @@ trait RouteTrait {
 			return false;
 		}
 
-		if ($this->canSignature($node[0]) !== null || $this->throttleSignature($node[0]) !== null) {
-			return true;
-		}
-
-		// ['auth:sanctum', 'handle'], [RoleMiddleware::class . ':editor', 'handle']: xem classMiddlewareLeaf().
+		// ['can:update,post', 'handle'], ['auth:sanctum', 'handle'], [RoleMiddleware::class . ':editor', 'handle']...
 		if ($node[1] === 'handle') {
 			return true;
 		}
@@ -303,7 +300,7 @@ trait RouteTrait {
 
 		$mw = $this->normalizeMiddlewareLeaf($node, $args);
 
-		// Dạng không hợp lệ → bỏ qua, coi như PASS để không chặn nhầm route.
+		// Để trống → không có gì phải kiểm tra.
 		if ($mw === null) {
 			return true;
 		}
@@ -352,7 +349,7 @@ trait RouteTrait {
 	}
 
 	/**
-	 * Chuẩn hoá 1 middleware "lá" (Closure / string / [class, method]) thành dạng runtime.
+	 * Chuẩn hoá 1 middleware "lá" (Closure / string / [class, method]) thành dạng runtime, null = để trống.
 	 */
 	protected function normalizeMiddlewareLeaf($mw, array $args): ?array {
 		if ($mw instanceof \Closure) {
@@ -360,13 +357,22 @@ trait RouteTrait {
 		}
 
 		if (is_array($mw) && isset($mw[0]) && is_string($mw[0])) {
-			if ($can = $this->canSignature($mw[0])) {
+			$method   = $mw[1] ?? 'handle';
+			$can      = $this->canSignature($mw[0]);
+			$throttle = $this->throttleSignature($mw[0]);
+
+			// [['can:a', 'can:b']] thiếu 'relation' → báo lỗi, không lặng lẽ bỏ middleware thứ hai.
+			if (($can || $throttle) && $method !== 'handle') {
+				return ['type' => 'invalid', 'message' => sprintf('Middleware [%s] has no method [%s].', $mw[0], is_string($method) ? $method : get_debug_type($method))];
+			}
+
+			if ($can) {
 				return ['type' => 'can', 'value' => $can, 'args' => $args];
 			}
-			if ($throttle = $this->throttleSignature($mw[0])) {
+			if ($throttle) {
 				return ['type' => 'throttle', 'value' => $throttle, 'args' => $args];
 			}
-			return $this->classMiddlewareLeaf($mw[0], $mw[1] ?? 'handle', $args);
+			return $this->classMiddlewareLeaf($mw[0], $method, $args);
 		}
 
 		if (is_string($mw)) {
@@ -379,7 +385,16 @@ trait RouteTrait {
 			return $this->classMiddlewareLeaf($mw, 'handle', $args);
 		}
 
-		return null;
+		// Để trống, vd: ->middleware($condition ? A::class : null).
+		if (empty($mw)) {
+			return null;
+		}
+
+		// new A(), [new A(), 'handle'], [[A::class, 'handle'], [B::class, 'handle']] thiếu 'relation'...
+		return ['type' => 'invalid', 'message' => sprintf(
+			'Route middleware of type [%s] is not supported. Use a class name, a Closure or a block with "relation".',
+			get_debug_type(is_array($mw) ? reset($mw) : $mw)
+		)];
 	}
 
 	/**
@@ -716,7 +731,7 @@ trait RouteTrait {
 			return null;
 		}
 
-		$sources = $this->routeMatchSources($route, $request);
+		$sources = $this->routeMatchSources($route, $request, $args['wpRestRequest'] ?? null);
 		$param   = $this->routeActionParameter($route, $name);
 
 		if ($param !== null && ($className = $this->getClassFromType($param->getType()))) {
@@ -740,7 +755,7 @@ trait RouteTrait {
 	 * Nguồn dữ liệu của route cho request hiện tại (giống nhánh "route khớp" của getCallParams()):
 	 * ['named' => named captures, 'query' => GET, 'post' => POST, 'args' => RouteData::$args].
 	 */
-	protected function routeMatchSources(RouteData $route, $request): array {
+	protected function routeMatchSources(RouteData $route, $request, $wpRestRequest = null): array {
 		$requestPath = (is_object($request) && method_exists($request, 'getRequestUri'))
 			? (string)$request->getRequestUri()
 			: (string)($_SERVER['REQUEST_URI'] ?? '');
@@ -749,16 +764,53 @@ trait RouteTrait {
 		$regexPath = $this->funcs->_regexPath($fullPath, $route->args['force_regex'] ?? false);
 		$matches   = [];
 
-		if (!empty($regexPath)) {
+		if ($wpRestRequest instanceof \WP_REST_Request) {
+			$matches = $this->restRouteMatches($wpRestRequest, $route, $regexPath);
+		}
+		elseif (!empty($regexPath)) {
 			$this->matchedRouteUri($route, $fullPath, $regexPath, $requestPath, $matches);
 		}
 
+		[$query, $post] = $this->requestInput($request, $wpRestRequest);
+
 		return [
 			'named' => array_filter((array)$matches, 'is_string', ARRAY_FILTER_USE_KEY),
-			'query' => $this->requestBag($request, 'query'),
-			'post'  => $this->requestBag($request, 'request'),
+			'query' => $query,
+			'post'  => $post,
 			'args'  => (array)$route->args,
 		];
+	}
+
+	/**
+	 * Các capture của route REST, lấy từ request của WordPress (WordPress đã khớp route này).
+	 *
+	 * Không lấy từ URL: URL có thể kèm "?a=1" ngay sau tham số cuối, còn rest_do_request() gọi route không qua URL.
+	 */
+	protected function restRouteMatches(\WP_REST_Request $wpRestRequest, $route, $regexPath): array {
+		// Ghép giống lúc đăng ký với register_rest_route(), xem Apis::registerRestRoute().
+		$namespace = trim(($route->namespace ?? $this->defaultNamespace) . '/' . ($route->version ?? $this->defaultVersion), '/');
+
+		$this->funcs->_pregMatch('#^/' . $namespace . '/(?:' . trim($regexPath, '\/') . ')$#iu', $wpRestRequest->get_route(), $matches);
+
+		return array_replace((array)$matches, $wpRestRequest->get_url_params());
+	}
+
+	/**
+	 * [GET, POST] dùng cho tham số của route.
+	 *
+	 * Route REST được gọi bằng rest_do_request() hoặc /batch/v1 → lấy dữ liệu của chính request REST đó,
+	 * không lấy $_GET / $_POST của trang đang mở.
+	 */
+	protected function requestInput($request, $wpRestRequest = null): array {
+		if ($wpRestRequest instanceof \WP_REST_Request) {
+			$servedRoute = $GLOBALS['wp']->query_vars['rest_route'] ?? '';
+
+			if (untrailingslashit($servedRoute) !== $wpRestRequest->get_route()) {
+				return [$wpRestRequest->get_query_params(), $wpRestRequest->get_json_params() ?: $wpRestRequest->get_body_params()];
+			}
+		}
+
+		return [$this->requestBag($request, 'query'), $this->requestBag($request, 'request')];
 	}
 
 	/**
@@ -1466,9 +1518,13 @@ trait RouteTrait {
 			$requestPath = $fullPath;
 		}
 
+		if (($args['wpRestRequest'] ?? null) instanceof \WP_REST_Request) {
+			$matches = $this->restRouteMatches($args['wpRestRequest'], $args['route'] ?? null, $regexPath);
+			$passed  = true;
+		}
 		// Chỉ thực sự bind dữ liệu khi đang truy cập đúng "path" / "fullPath",
 		// tránh thực thi code không cần thiết khi đang ở URL khác.
-		if (
+		elseif (
 			!empty($regexPath)
 			&& (
 				$this->matchedRouteUri($args['route'] ?? null, $fullPath, $regexPath, $requestPath, $matches) !== null
@@ -1528,9 +1584,8 @@ trait RouteTrait {
 		$named      = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
 		$positional = array_values(array_filter($matches, fn($k) => is_int($k) && $k > 0, ARRAY_FILTER_USE_KEY));
 
-		$query = $this->requestBag($baseRequest, 'query');      // GET
-		$post  = $this->requestBag($baseRequest, 'request');    // POST
-		$attr  = $this->requestBag($baseRequest, 'attributes'); // attributes
+		[$query, $post] = $this->requestInput($baseRequest, $args['wpRestRequest'] ?? null); // GET, POST
+		$attr           = $this->requestBag($baseRequest, 'attributes');                     // attributes
 
 		$sources    = ['named' => $named, 'query' => $query, 'post' => $post, 'args' => $args];
 		$callParams = [];
@@ -2184,15 +2239,18 @@ trait RouteTrait {
 		// Đã kiểm tra (và PASS) sớm bằng authorizeRouteActionEarly() trong request này → không chạy Policy lần 2.
 		$authorizedKey = '_' . $this->hookPrefix() . '_instance_authorized.' . spl_object_id($route) . '.' . $method;
 
-		if ($this->requestStash($request, $authorizedKey)) {
+		// Route REST luôn kiểm tra lại: rest_do_request() và /batch/v1 gọi cùng một route nhiều lần với tham số khác nhau.
+		if (!isset($callParams['wpRestRequest']) && $this->requestStash($request, $authorizedKey)) {
 			return;
 		}
 
 		// 1 block AND: mọi controller middleware áp cho action đều phải PASS.
 		// Gọi sớm (authorizeRouteActionEarly()) chưa có params đã bind → lấy tham số từ URL.
-		$args = empty($callParams['early'])
-			? ['route' => $route, 'parameters' => $callParams]
-			: ['route' => $route];
+		$args = array_intersect_key($callParams, ['route' => 1, 'wpRestRequest' => 1]);
+
+		if (empty($callParams['early'])) {
+			$args['parameters'] = $callParams;
+		}
 
 		if ($this->isPassedMiddleware([$middlewares], $request, $args)) {
 			$this->requestStash($request, $authorizedKey, true);
@@ -2267,7 +2325,15 @@ trait RouteTrait {
 				if (is_object($middleware) && !$middleware instanceof \Closure && property_exists($middleware, 'middleware')) {
 					$options = array_filter(['only' => $middleware->only ?? null, 'except' => $middleware->except ?? null], fn($v) => $v !== null);
 					if ($this->middlewareAppliesTo($options, $method)) {
-						$result[] = $middleware->middleware;
+						$items = $middleware->middleware;
+
+						// new Middleware(['can:a', 'can:b']): mỗi phần tử là một middleware.
+						if (is_array($items) && !array_key_exists('relation', $items) && !$this->isClassMethodLeaf($items)) {
+							array_push($result, ...array_values($items));
+						}
+						else {
+							$result[] = $items;
+						}
 					}
 				}
 				else {
