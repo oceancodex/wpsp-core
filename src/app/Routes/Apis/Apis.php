@@ -20,6 +20,11 @@ class Apis extends BaseRoute {
 	public $defaultNamespace = 'wpsp'; // Dòng này không có tác dụng, khai báo cho đẹp thôi, vì nó bị ghi đè trong "beforeConstruct" bên dưới.
 	public $defaultVersion   = 'v1';
 
+	/**
+	 * Endpoint đã đăng ký với WordPress: [namespace/đường dẫn => [phương thức => endpoint]].
+	 */
+	protected $restEndpoints = [];
+
 	/*
 	 *
 	 */
@@ -96,7 +101,7 @@ class Apis extends BaseRoute {
 		$routeNamespace = $namespace . '/' . $version;
 //		$routeNamespace = $this->funcs->_regexPath($routeNamespace);
 
-		register_rest_route(
+		$this->addRestEndpoint(
 			$routeNamespace,
 			trim($fullPathRegex, '\/'), // preg_replace('#\\\\/$#', '', $fullPathRegex),
 			[
@@ -115,6 +120,14 @@ class Apis extends BaseRoute {
 //				    ],
 				],
 				'permission_callback' => function(\WP_REST_Request $wpRestRequest) use ($route, $middlewares) {
+					/**
+					 * Để tạo header "Allow", WordPress gọi permission_callback của MỌI phương thức cùng đường dẫn.
+					 * Không chạy middleware của phương thức khác: AuthenticationMiddleware của POST sẽ chặn cả GET công khai.
+					 */
+					if (!$this->matchesRestMethod($route, $wpRestRequest)) {
+						return empty($middlewares);
+					}
+
 					/**
 					 * WordPress gọi lại permission_callback sau khi dispatch (rest_send_allow_header),
 					 * nên cần nhớ kết quả. Chỉ nhớ theo đúng (request object, user): 1 process có thể
@@ -169,9 +182,32 @@ class Apis extends BaseRoute {
 
 					return $cached[$userId];
 				},
-			],
-			true
+			]
 		);
+	}
+
+	/**
+	 * Đăng ký endpoint, gộp với các phương thức khác đã khai báo cho cùng đường dẫn (GET sach, POST sach...).
+	 *
+	 * WordPress coi mỗi đường dẫn là một route: đăng ký riêng từng phương thức với $override = true thì phương thức sau
+	 * xoá phương thức trước. Vì vậy luôn đăng ký lại cả nhóm. Khai báo trùng cả phương thức thì lần sau thay lần trước.
+	 */
+	protected function addRestEndpoint(string $namespace, string $path, array $endpoint): void {
+		$route = $namespace . '/' . $path;
+
+		$this->restEndpoints[$route][$endpoint['methods']] = $endpoint;
+
+		register_rest_route($namespace, $path, array_values($this->restEndpoints[$route]), true);
+	}
+
+	/**
+	 * Request có đúng phương thức của route không. Giống WordPress, HEAD dùng endpoint GET.
+	 */
+	protected function matchesRestMethod($route, \WP_REST_Request $wpRestRequest): bool {
+		$method        = strtoupper($route->method);
+		$requestMethod = $wpRestRequest->get_method();
+
+		return $method === $requestMethod || ($method === 'GET' && $requestMethod === 'HEAD');
 	}
 
 	/**

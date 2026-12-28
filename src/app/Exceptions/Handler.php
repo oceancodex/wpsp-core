@@ -5,6 +5,7 @@ namespace WPSPCORE\App\Exceptions;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -31,6 +32,11 @@ class Handler extends BaseInstances {
 	];
 
 	protected $existsExceptionHandler = null;
+
+	/**
+	 * Các exception đã báo cho Laravel, xem reportToLaravel().
+	 */
+	protected static ?\WeakMap $reportedToLaravel = null;
 
 	/*
 	 *
@@ -116,12 +122,34 @@ class Handler extends BaseInstances {
 		}
 
 		if (method_exists($e, 'report')) {
-			return $e->report();
+			// Laravel đã gọi report() của exception này.
+			return isset(static::$reportedToLaravel[$e]) ? null : $e->report();
 		}
 
 		// Tắt debug: lỗi 5xx có trang lỗi riêng không còn là Fatal error nên PHP không ghi log → ghi tại đây.
 		if (!$e instanceof HttpExceptionInterface && static::statusCodeOf($e) >= 500) {
 			$this->logWhenDebugIsOff($e);
+		}
+	}
+
+	/**
+	 * Báo lỗi cho Exception Handler của Laravel (log của plugin, reportable(), Telescope, Sentry...).
+	 * Mỗi exception chỉ báo một lần, dù được bắt rồi ném lại ở nhiều nơi.
+	 */
+	public function reportToLaravel(\Throwable $e): void {
+		static::$reportedToLaravel ??= new \WeakMap();
+
+		if ($this->shouldntReport($e) || isset(static::$reportedToLaravel[$e])) {
+			return;
+		}
+
+		static::$reportedToLaravel[$e] = true;
+
+		try {
+			$this->funcs->_getApplication()?->make(ExceptionHandler::class)->report($e);
+		}
+		catch (\Throwable) {
+			// Không ghi được log (vd: thư mục storage không cho ghi) thì vẫn phải thấy lỗi gốc.
 		}
 	}
 

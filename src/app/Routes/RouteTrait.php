@@ -162,6 +162,8 @@ trait RouteTrait {
 	 * - 'throttle:60,1' / 'throttle:30rpm' / ['throttle:api'] / ThrottleRequests::using('api')
 	 * - 'can:update,post' / 'can:create,App\Models\Post' / Authorize::using('update', 'post')
 	 *   (Gate / Policy, xem runCanMiddleware())
+	 * - 'auth:sanctum' / RoleMiddleware::class . ':editor' / [ClassName::class, 'tên:giá trị']
+	 *   (tên ngắn và tham số, xem classMiddlewareLeaf())
 	 *
 	 * Giá trị trả về của middleware:
 	 *
@@ -280,6 +282,11 @@ trait RouteTrait {
 			return true;
 		}
 
+		// ['auth:sanctum', 'handle'], [RoleMiddleware::class . ':editor', 'handle']: xem classMiddlewareLeaf().
+		if ($node[1] === 'handle') {
+			return true;
+		}
+
 		return class_exists($node[0]) && method_exists($node[0], $node[1]);
 	}
 
@@ -359,7 +366,7 @@ trait RouteTrait {
 			if ($throttle = $this->throttleSignature($mw[0])) {
 				return ['type' => 'throttle', 'value' => $throttle, 'args' => $args];
 			}
-			return ['type' => 'class', 'class' => $mw[0], 'method' => $mw[1] ?? 'handle', 'args' => $args];
+			return $this->classMiddlewareLeaf($mw[0], $mw[1] ?? 'handle', $args);
 		}
 
 		if (is_string($mw)) {
@@ -369,7 +376,7 @@ trait RouteTrait {
 			if ($throttle = $this->throttleSignature($mw)) {
 				return ['type' => 'throttle', 'value' => $throttle, 'args' => $args];
 			}
-			return ['type' => 'class', 'class' => $mw, 'method' => 'handle', 'args' => $args];
+			return $this->classMiddlewareLeaf($mw, 'handle', $args);
 		}
 
 		return null;
@@ -426,6 +433,10 @@ trait RouteTrait {
 			return $this->runCanMiddleware($mw['value'], $request, $mw['args']);
 		}
 
+		if ($mw['type'] === 'invalid') {
+			return $this->blockInvalidMiddleware($mw['message'], $request);
+		}
+
 		// Theo dõi middleware có gọi $next hay không → phân biệt "cho qua" và "chặn + redirect".
 		$nextCalled = false;
 		$next       = function() use (&$nextCalled) {
@@ -439,23 +450,12 @@ trait RouteTrait {
 				$res = ($mw['closure'])($request, $next, $mw['args']);
 			}
 			else {
-				$class = $mw['class'];
-
-				if (!class_exists($class)) {
-					return false;
-				}
-
-				$instance = $this->containerMake($class);
-				$method   = method_exists($instance, $mw['method']) ? $mw['method'] : 'handle';
+				$instance = $this->containerMake($mw['class']);
 
 				// terminate() chạy sau khi trang đã gửi xong, như Laravel.
 				$this->funcs->_getWPSP()?->rememberTerminable($instance, $request);
 
-				$res = $this->callWithContainer([$instance, $method], [
-					'request' => $request,
-					'next'    => $next,
-					'args'    => $mw['args'] ?? null,
-				]);
+				$res = $this->callMiddleware([$instance, $mw['method']], $request, $next, $mw['args'], $mw['params']);
 			}
 		}
 		catch (HttpResponseException $e) {
@@ -467,6 +467,7 @@ trait RouteTrait {
 			$status = $this->blockingExceptionStatus($e);
 
 			if ($status === null) {
+				$this->reportToLaravel($e);
 				throw $e;
 			}
 
@@ -847,6 +848,8 @@ trait RouteTrait {
 	 * @return array{0: bool, 1: ?string, 2: ?int}
 	 */
 	protected function handleAuthorizationError(\Throwable $e, string $ability, array $arguments = []): array {
+		$this->reportToLaravel($e);
+
 		if (defined('WP_DEBUG') && WP_DEBUG) {
 			$hint = $this->authorizationErrorHint($e, $ability, $arguments);
 
@@ -2134,6 +2137,9 @@ trait RouteTrait {
 				$this->renderByPluginHandler($renderable);
 			}
 
+			// Lỗi ném ra ngoài chỉ tới log PHP (tắt debug) hoặc trang lỗi (bật debug) → báo cho Laravel tại đây.
+			$this->reportToLaravel($e);
+
 			throw $e;
 		}
 	}
@@ -2682,6 +2688,7 @@ trait RouteTrait {
 			$this->sendResponseAndExit($e->getResponse());
 		}
 
+		$this->reportException($e);
 		$this->abortWithStatus($this->safeErrorMessage($e), 500, '500 - Internal Server Error');
 	}
 
@@ -2870,6 +2877,11 @@ trait RouteTrait {
 		}
 
 		if ($report) {
+			// Lỗi 4xx là kết quả bình thường của route (sai dữ liệu, thiếu quyền...), không phải sự cố.
+			if (ExceptionHandler::statusCodeOf($e) >= 500) {
+				$this->reportToLaravel($e);
+			}
+
 			$handler->report($e);
 		}
 
@@ -2881,7 +2893,18 @@ trait RouteTrait {
 	 * Ghi log lỗi của route mà không dừng request.
 	 */
 	protected function reportException(\Throwable $e): void {
+		$this->reportToLaravel($e);
 		$this->pluginExceptionHandler()?->report($e);
+	}
+
+	/**
+	 * Báo lỗi cho Exception Handler của Laravel: log của plugin, reportable(), Telescope, Sentry...
+	 */
+	protected function reportToLaravel(\Throwable $e): void {
+		// Plugin khác có thể đã chạy từ lúc action bắt đầu.
+		$this->bindContainerContext();
+
+		$this->pluginExceptionHandler()?->reportToLaravel($e);
 	}
 
 	protected function pluginExceptionHandler() {
@@ -2911,6 +2934,149 @@ trait RouteTrait {
 	 * Chỉ có ở bản CORE
 	 * ---------------------------------------------------------------------
 	 */
+
+	/**
+	 * Middleware dạng class, viết theo kiểu WPSP hoặc kiểu Laravel:
+	 *
+	 * - EditorCapability::class / [EditorCapability::class, 'method']
+	 * - [SanctumMiddleware::class, 'abilities:create:posts,edit:posts']
+	 *       → middleware đọc ở $args['abilities'] = ['create:posts', 'edit:posts']
+	 * - RoleMiddleware::class . ':editor,author' / RoleMiddleware::using('editor')
+	 *       → handle($request, $next, 'editor', 'author')
+	 * - 'auth:sanctum', 'signed', 'role:editor'
+	 *       → tên ngắn có sẵn của Laravel, hoặc đăng ký bằng Route::aliasMiddleware() trong AppServiceProvider::boot()
+	 *
+	 * Viết sai (tên không tồn tại, thiếu method, middleware không nhận tham số) → chặn route và báo lỗi, không lặng lẽ
+	 * bỏ phần viết sai: khi đó route trông như đã được bảo vệ nhưng thật ra không.
+	 */
+	protected function classMiddlewareLeaf(string $name, $method, array $args): array {
+		$invalid = fn(string $message) => ['type' => 'invalid', 'message' => $message];
+
+		[$class, $params] = array_pad(explode(':', ltrim($name, '\\'), 2), 2, null);
+
+		if (!class_exists($class)) {
+			$target = $this->middlewareAlias($class);
+
+			if ($target === null) {
+				return $invalid("Route middleware [$name] is not defined.");
+			}
+
+			if ($target instanceof \Closure) {
+				return ['type' => 'closure', 'closure' => $target, 'args' => $args];
+			}
+
+			// Tên ngắn có thể trỏ tới 'Class:tham số'.
+			[$class, $params] = array_pad(explode(':', $target . ($params === null ? '' : ':' . $params), 2), 2, null);
+
+			if (!class_exists($class)) {
+				return $invalid("Class [$class] of route middleware [$name] does not exist.");
+			}
+		}
+
+		$params = ($params === null || $params === '') ? [] : explode(',', $params);
+
+		// Phần tử thứ hai không phải method: 'tên:giá trị,giá trị' → $args['tên'].
+		$argument = null;
+
+		if (!is_string($method) || !method_exists($class, $method)) {
+			if (!is_string($method) || !preg_match('/^([A-Za-z_]\w*):(.+)$/s', $method, $matches) || !method_exists($class, 'handle')) {
+				return $invalid(sprintf('Middleware [%s] has no method [%s].', $class, is_string($method) ? $method : get_debug_type($method)));
+			}
+
+			$args[$matches[1]] = array_map('trim', explode(',', $matches[2]));
+
+			$argument = $method;
+			$method   = 'handle';
+		}
+
+		$takesArgs = $this->middlewareTakesArgs($class, $method);
+
+		if ($argument !== null && !$takesArgs) {
+			return $invalid("Middleware [$class] cannot receive [$argument]: $method() must declare an \$args parameter.");
+		}
+
+		if ($params && $takesArgs && !(new \ReflectionMethod($class, $method))->isVariadic()) {
+			return $invalid("Middleware [$class] cannot receive [" . implode(',', $params) . "]: $method() must declare ...\$parameters after \$args.");
+		}
+
+		return ['type' => 'class', 'class' => $class, 'method' => $method, 'args' => $args, 'params' => $params];
+	}
+
+	/**
+	 * Class (hoặc Closure) của một tên ngắn middleware, vd: 'auth', 'signed', 'role'. Không có → null.
+	 */
+	protected function middlewareAlias(string $name) {
+		$app = $this->currentApp();
+
+		// HTTP Kernel đưa các tên ngắn có sẵn của Laravel vào Router khi được tạo.
+		$app->make(\Illuminate\Contracts\Http\Kernel::class);
+
+		return $app->make('router')->getMiddleware()[$name] ?? null;
+	}
+
+	/**
+	 * Middleware viết theo kiểu WPSP: có tham số $args (route, wpRestRequest, block hiện tại...).
+	 */
+	protected function middlewareTakesArgs($class, string $method): bool {
+		foreach ((new \ReflectionMethod($class, $method))->getParameters() as $parameter) {
+			if ($parameter->getName() === 'args' && !$parameter->isVariadic()) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Hai tham số đầu đặt tên khác $request, $next (vd: handle($req, Closure $n)) thì không truyền theo tên được.
+	 */
+	protected function middlewareIsPositional($class, string $method): bool {
+		foreach (array_slice((new \ReflectionMethod($class, $method))->getParameters(), 0, 2) as $parameter) {
+			if ($parameter->isOptional() || in_array($parameter->getName(), ['request', 'next'], true)) {
+				continue;
+			}
+
+			$type = $parameter->getType();
+
+			if (!$type instanceof \ReflectionNamedType || $type->isBuiltin() || $type->getName() === \Closure::class) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Gọi middleware dạng class.
+	 *
+	 * - Kiểu WPSP: handle($request, $next, $args = [], ...$parameters), DI theo tên tham số.
+	 * - Kiểu Laravel: handle($request, $next, ...$parameters). Không truyền $args, vì mảng này sẽ rơi vào $parameters.
+	 */
+	protected function callMiddleware(array $callback, $request, \Closure $next, array $args, array $params) {
+		$takesArgs = $this->middlewareTakesArgs(...$callback);
+
+		if (!$takesArgs && ($params || $this->middlewareIsPositional(...$callback))) {
+			return $callback($request, $next, ...$params);
+		}
+
+		$named = ['request' => $request, 'next' => $next] + ($takesArgs ? ['args' => $args] : []);
+
+		return $this->callWithContainer($callback, array_merge($named, $params));
+	}
+
+	/**
+	 * Middleware khai báo sai → ghi log và chặn route với mã 500. Message chỉ hiện khi bật debug.
+	 *
+	 * Không ném exception: middleware của nhiều route (menu, widget...) chạy trên mọi trang, một route viết sai sẽ làm hỏng cả website.
+	 */
+	protected function blockInvalidMiddleware(string $message, $request): bool {
+		$e = new \InvalidArgumentException($message);
+
+		$this->reportException($e);
+		$this->rememberBlockedMiddlewareResponse($request, new HttpException(500, $this->funcs->_config('app.debug') ? $message : 'Internal Server Error.', $e));
+
+		return false;
+	}
 
 	/**
 	 * Các instance RateLimiter có thể đang giữ named limiter, theo thứ tự ưu tiên,
