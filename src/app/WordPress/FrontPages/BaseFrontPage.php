@@ -104,7 +104,7 @@ abstract class BaseFrontPage extends BaseInstances {
 					if (!$this->matchRequestPath($requestPath, $regexPath, $fullPathEx)) return;
 
 					$callback = $this->prepareCallbackFunction($this->callback_function, $path, $fullPath);
-					$this->resolveAndCall($callback);
+					$this->sendReturnedResponse($this->resolveAndCall($callback));
 				}, $this->extraParams['priority'] ?? 10, $this->extraParams['accepted_args'] ?? 1);
 			}
 		}

@@ -234,7 +234,7 @@ class RouteManager extends BaseInstances {
 				$requestMethod = $this->request->method();
 
 				if (
-					$requestMethod == strtoupper($method)
+					($requestMethod == strtoupper($method) || ($requestMethod == 'HEAD' && $method == 'get')) // HEAD dùng chung route GET.
 					&& (
 						(
 						in_array($type, ['AdminPages', 'FrontPages', 'RewriteFrontPages'])

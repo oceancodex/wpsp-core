@@ -70,6 +70,9 @@ abstract class WPSP extends BaseInstances {
 	 */
 	protected ?array $sessionState = null;
 
+	/** Ngôn ngữ WordPress đã áp vào Laravel lần gần nhất, null = không theo WordPress (xem syncLocale()). */
+	private ?string $wordpressLocale = null;
+
 	/*
 	 * Bootstrap
 	 */
@@ -253,6 +256,13 @@ abstract class WPSP extends BaseInstances {
 				$app['config']->set('app.timezone', $timezone === '+00:00' ? 'UTC' : $timezone);
 			}
 
+			// Ngôn ngữ cũng lấy ở đây vì config:cache giữ giá trị lúc tạo cache. Ngôn ngữ của người dùng: xem syncLocale().
+			if ($app['config']->get('app.locale_from_wordpress') && function_exists('get_locale') && function_exists('add_action')) {
+				$app['config']->set('app.locale', $this->wordpressLocale = did_action('init') ? determine_locale() : get_locale());
+				add_action('init', [$this, 'syncLocale'], 0);
+				add_action('change_locale', [$this, 'syncLocale'], 0);
+			}
+
 			PackageTranslations::load($app);
 		});
 
@@ -268,6 +278,21 @@ abstract class WPSP extends BaseInstances {
 			RegisterFacades::class,
 			RegisterProviders::class,
 		]);
+	}
+
+	/**
+	 * Đổi ngôn ngữ của Laravel theo ngôn ngữ WordPress đang dùng.
+	 *
+	 * Từ hook "init" mới biết người dùng là ai (mỗi người có thể chọn ngôn ngữ riêng cho trang quản trị),
+	 * và switch_to_locale() có thể đổi ngôn ngữ giữa chừng (vd: gửi mail theo ngôn ngữ của người nhận).
+	 * Code của plugin đã tự gọi App::setLocale() thì giữ nguyên.
+	 */
+	public function syncLocale(): void {
+		$locale = determine_locale();
+
+		if ($locale !== $this->wordpressLocale && $this->application->getLocale() === $this->wordpressLocale) {
+			$this->application->setLocale($this->wordpressLocale = $locale);
+		}
 	}
 
 	public function bootstrapConsole() {
@@ -387,6 +412,12 @@ abstract class WPSP extends BaseInstances {
 			$this->saveSession(is_string($buffer) ? $buffer : null);
 			return $buffer;
 		});
+
+		// Trước wp_ob_end_flush_all() (ưu tiên 1): plugin cache trang có bộ đệm nằm bên trong bộ đệm ở trên
+		// phải biết trước khi nội dung được đẩy ra.
+		if (function_exists('add_action')) {
+			add_action('shutdown', [$this, 'preventPageCache'], 0, 0);
+		}
 
 		// 3: Dự phòng cho request thông thường kết thúc qua hook shutdown của WP.
 //		if (function_exists('add_action')) {
@@ -582,6 +613,8 @@ abstract class WPSP extends BaseInstances {
 			return;
 		}
 
+		$this->preventPageCache($output);
+
 		// 3. Persist dữ liệu session xuống database
 		try {
 			$session->save();
@@ -612,10 +645,38 @@ abstract class WPSP extends BaseInstances {
 	 *    request sau cần session chứa đúng token đó.
 	 */
 	protected function shouldPersistSession(\Illuminate\Session\Store $session, $output = null): bool {
-		if (!filter_var($this->funcs->_config('session.lazy', true), FILTER_VALIDATE_BOOLEAN)) {
-			return true;
+		return !filter_var($this->funcs->_config('session.lazy', true), FILTER_VALIDATE_BOOLEAN)
+			|| $this->hasVisitorData($session, $output);
+	}
+
+	/**
+	 * Trang chứa dữ liệu riêng của một khách (CSRF token, đăng nhập, flash...): báo plugin cache trang và CDN không lưu lại.
+	 * Nếu không, khách sau sẽ nhận trang của khách trước: thấy tên, email của người khác, và gửi form bị lỗi 419.
+	 */
+	public function preventPageCache($output = null): void {
+		$session = $this->resolveStartedSession();
+
+		if (!$session || !empty($this->sessionState['memory_only'])) {
+			return;
 		}
 
+		if (!$this->hasVisitorData($session, $output ?? (ob_get_contents() ?: null))) {
+			return;
+		}
+
+		// Hằng số chung mà WP Super Cache, W3 Total Cache, WP Rocket, LiteSpeed Cache... cùng tuân theo.
+		defined('DONOTCACHEPAGE') || define('DONOTCACHEPAGE', true);
+
+		// Trang tự đặt Cache-Control thì giữ nguyên.
+		if (!headers_sent() && !preg_grep('/^cache-control:/i', headers_list())) {
+			nocache_headers();
+		}
+	}
+
+	/**
+	 * Request này có dùng tới session của khách không, xem các điều kiện ở shouldPersistSession().
+	 */
+	protected function hasVisitorData(\Illuminate\Session\Store $session, $output = null): bool {
 		$state = $this->sessionState;
 		if (!$state) {
 			return true;

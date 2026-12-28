@@ -33,8 +33,10 @@ trait AdminPageTrait {
 
 		if (method_exists($this, $method)) {
 			$callback = $this->prepareAdminPageMethod($method, $args);
-			$this->resolveAndCall($callback);
+			return $this->resolveAndCall($callback);
 		}
+
+		return null;
 	}
 
 	/**

@@ -37,7 +37,8 @@ class RewriteFrontPages extends BaseRoute {
 		 * để biết chắc route này đang được truy cập khi middleware chặn.
 		 * Thứ tự đánh giá giữ nguyên như cũ: middleware chỉ chạy khi path khớp.
 		 */
-		$isCurrentRoute = $this->request->method() == strtoupper($method)
+		$requestMethod  = $this->request->method();
+		$isCurrentRoute = ($requestMethod == strtoupper($method) || ($requestMethod == 'HEAD' && $method == 'get')) // HEAD dùng chung route GET.
 			&& (
 				$this->funcs->_matchRoutePath($fullPath, $requestPath, false)
 			);

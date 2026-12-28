@@ -126,7 +126,7 @@ class AdminPages extends BaseRoute {
 				 */
 				$callback   = $this->prepareRouteCallback($callback, $constructParams);
 				$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route]);
-				$this->resolveAndCall($callback, $callParams);
+				$this->handleAdminActionResult($this->resolveAndCall($callback, $callParams));
 			}
 			else {
 				/**
@@ -221,7 +221,7 @@ class AdminPages extends BaseRoute {
 							 */
 							$callback   = $this->prepareRouteCallback($callback, $constructParams);
 							$callParams = $this->getCallParams($path, $fullPath, $requestPath, $callback[0], $callback[1], ['route' => $route]);
-							$this->resolveAndCall($callback, $callParams);
+							$this->handleAdminActionResult($this->resolveAndCall($callback, $callParams));
 						}
 					}
 

@@ -231,16 +231,25 @@ abstract class BaseAdminPage extends BaseInstances {
 	 *
 	 */
 
+	/**
+	 * Callback in nội dung trang. Method có thể echo như WordPress, hoặc return view(...), return redirect(...) như Laravel.
+	 */
+	private function prepareRenderCallback($method, $path, $fullPath): \Closure {
+		$callback = $this->prepareCallbackFunction($method, $path, $fullPath);
+
+		return fn(...$args) => $this->handleAdminActionResult($callback(...$args), true);
+	}
+
 	private function addMenuPage() {
 		$callback = null;
 
 		if ($this->callback_function && method_exists($this, $this->callback_function)) {
-			$callback = $this->prepareCallbackFunction($this->callback_function, $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
+			$callback = $this->prepareRenderCallback($this->callback_function, $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
 		}
 
 		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
 		if ($this->forceInit && $this->callback_function === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
+			$callback = $this->prepareRenderCallback('index', $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
 		}
 
 		$menuPage = add_menu_page(
@@ -275,12 +284,12 @@ abstract class BaseAdminPage extends BaseInstances {
 		$callback = null;
 
 		if ($this->callback_function && method_exists($this, $this->callback_function)) {
-			$callback = $this->prepareCallbackFunction($this->callback_function, $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
+			$callback = $this->prepareRenderCallback($this->callback_function, $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
 		}
 
 		// Nếu force_init là true và không có callback_function, thì sử dụng phương thức index
 		if ($this->forceInit && $this->callback_function === null) {
-			$callback = $this->prepareCallbackFunction('index', $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
+			$callback = $this->prepareRenderCallback('index', $this->menu_slug, $this->extraParams['full_path'] ?? $this->menu_slug);
 		}
 
 		$subMenuPage = add_submenu_page(
@@ -329,6 +338,9 @@ abstract class BaseAdminPage extends BaseInstances {
 			 * Với các dạng slug khác như: "wpsp&tab=tab-1", action này không hoạt động.
 			 */
 			add_action('load-' . $adminPage, function() use ($adminPage) {
+				// Giữ khung wp-admin trong bộ đệm để index() vẫn trả về được response, chuyển trang... thay cho trang.
+				ob_start();
+
 				if (method_exists($this, 'beforeInLoadAdminPage')) {
 					$this->callAdminPageMethod('beforeInLoadAdminPage', ['adminPage' => $adminPage]);
 				}
@@ -366,7 +378,7 @@ abstract class BaseAdminPage extends BaseInstances {
 	private function addMenuPageForce() {
 		$method   = $this->forceInitCallbackMethod();
 		$callback = method_exists($this, $method)
-			? $this->prepareCallbackFunction($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
+			? $this->prepareRenderCallback($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
 			: null;
 
 		$menuPage = add_menu_page(
@@ -385,7 +397,7 @@ abstract class BaseAdminPage extends BaseInstances {
 	private function addSubMenuPageForce() {
 		$method   = $this->forceInitCallbackMethod();
 		$callback = method_exists($this, $method)
-			? $this->prepareCallbackFunction($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
+			? $this->prepareRenderCallback($method, $this->forceInitSlug, $this->forceInitCallbackFullPath())
 			: null;
 
 		$subMenuPage = add_submenu_page(
@@ -446,6 +458,9 @@ abstract class BaseAdminPage extends BaseInstances {
 			 * Với các dạng slug khác như: "wpsp&tab=tab-1", action này không hoạt động.
 			 */
 			add_action('load-' . $adminPage, function() use ($adminPage) {
+				// Giữ khung wp-admin trong bộ đệm để index() vẫn trả về được response, chuyển trang... thay cho trang.
+				ob_start();
+
 				if (method_exists($this, 'beforeInLoadAdminPageForce')) {
 					$this->callAdminPageMethod('beforeInLoadAdminPageForce', ['adminPage' => $adminPage]);
 				}
@@ -482,7 +497,7 @@ abstract class BaseAdminPage extends BaseInstances {
 			&& method_exists($this, 'index')
 			&& str_contains($this->menu_slug, '&')
 		) {
-			$this->callAdminPageMethod('index');
+			$this->handleAdminActionResult($this->callAdminPageMethod('index'), true);
 		}
 	}
 

@@ -335,7 +335,7 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 					$method = $this->callback_function ?? '__instanceConstruct';
 					if (method_exists($this, $method)) {
 						$callback = $this->prepareCallbackFunction($method, $path, $fullPath, $this, [], $requestPath);
-						$this->resolveAndCall($callback, [], true, $method);
+						$this->sendReturnedResponse($this->resolveAndCall($callback, [], true, $method));
 					}
 				}, 9999999999);
 			}

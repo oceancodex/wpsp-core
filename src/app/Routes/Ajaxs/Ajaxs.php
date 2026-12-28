@@ -102,7 +102,7 @@ class Ajaxs extends BaseRoute {
 			 */
 			$callback   = $this->prepareRouteCallback($callback, $constructParams);
 			$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['route' => $route]);
-			$this->resolveAndCall($callback, $callParams);
+			$this->sendReturnedResponse($this->resolveAndCall($callback, $callParams));
 		});
 
 	}

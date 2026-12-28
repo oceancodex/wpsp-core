@@ -105,9 +105,7 @@ class Apis extends BaseRoute {
 					$this->setRouteResolver();
 
 					$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['wpRestRequest' => $wpRestRequest, 'route' => $route]);
-					$call = $this->resolveAndCall($callback, $callParams);
-
-					return $call;
+					return $this->restResult($this->resolveAndCall($callback, $callParams));
 				},
 				'args' => [
 //				    'id' => [

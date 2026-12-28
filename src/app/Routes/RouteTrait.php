@@ -5,6 +5,8 @@ namespace WPSPCORE\App\Routes;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -12,11 +14,15 @@ use Illuminate\Http\Exceptions\OriginMismatchException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Router;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\ViewException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
@@ -994,6 +1000,13 @@ trait RouteTrait {
 			$this->renderBlockingException($response);
 		}
 
+		return $this->sendHttpResponse($response);
+	}
+
+	/**
+	 * Gửi mã trạng thái, header và nội dung của một Response. false = đối tượng này không phải Response.
+	 */
+	protected function sendHttpResponse($response): bool {
 		// Response có send(): Symfony / Illuminate / Lite Response, RedirectResponse...
 		// Symfony send(bool $flush = true) gọi fastcgi_finish_request(): cắt kết nối ngay,
 		// mọi header / cookie gửi sau đó (vd: lưu session lúc shutdown) bị mất.
@@ -1915,7 +1928,10 @@ trait RouteTrait {
 			return;
 		}
 
-		if (strtoupper($this->request->getMethod()) !== strtoupper($route->method)) {
+		$requestMethod = strtoupper($this->request->getMethod());
+
+		// HEAD dùng chung route GET.
+		if ($requestMethod !== strtoupper($route->method) && !($requestMethod === 'HEAD' && strtoupper($route->method) === 'GET')) {
 			return;
 		}
 
@@ -1990,6 +2006,55 @@ trait RouteTrait {
 
 	/*
 	 * =====================================================================
+	 * GIÁ TRỊ TRẢ VỀ CỦA ACTION
+	 * ---------------------------------------------------------------------
+	 * Trang rewrite, trang front, Ajax → sendReturnedResponse()
+	 * REST API                         → restResult()
+	 * Trang quản trị                   → handleAdminActionResult()
+	 * =====================================================================
+	 */
+
+	/**
+	 * Giá trị mà action của trang quản trị trả về:
+	 * - Response (chuyển trang, JSON, tải tệp...) → gửi đi thay cho trang rồi dừng, kể cả khi khung wp-admin đã được in.
+	 * - View hoặc chuỗi → in vào trang, chỉ khi action đang in nội dung trang ($print).
+	 */
+	protected function handleAdminActionResult($result, bool $print = false): void {
+		if ($this->isReturnedResponse($result)) {
+			$this->discardOutput();
+			$this->sendReturnedResponse($result);
+		}
+		elseif ($print) {
+			echo $this->runAction(fn() => $this->returnedHtml($result));
+		}
+	}
+
+	/**
+	 * Bỏ nội dung đã in nhưng chưa gửi, để không lẫn vào Response sắp gửi.
+	 */
+	protected function discardOutput(): void {
+		while (!headers_sent() && ob_get_level() > 0 && @ob_end_clean());
+	}
+
+	/**
+	 * Để WordPress gửi $rest như mọi kết quả REST (mã trạng thái, header, CORS...), riêng phần nội dung do $send tự in:
+	 * HTML, tệp... không được chuyển thành JSON.
+	 */
+	protected function serveRestContent(\WP_REST_Response $rest, callable $send): \WP_REST_Response {
+		add_filter('rest_pre_serve_request', function($served, $result) use ($rest, $send) {
+			if ($served || $result !== $rest) {
+				return $served;
+			}
+
+			$send();
+			return true;
+		}, 10, 2);
+
+		return $rest;
+	}
+
+	/*
+	 * =====================================================================
 	 * RESOLVE & CALL
 	 * =====================================================================
 	 */
@@ -2035,8 +2100,15 @@ trait RouteTrait {
 
 		$this->authorizeControllerAction($callback, $callParams);
 
+		return $this->runAction(fn() => $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams)));
+	}
+
+	/**
+	 * Chạy code của action (hoặc của view mà action trả về) và gửi đúng trang lỗi cho các exception đã biết.
+	 */
+	protected function runAction(\Closure $action) {
 		try {
-			return $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams));
+			return $action();
 		}
 		catch (ValidationException $e) {
 			$this->renderByPluginHandler($e);
@@ -2642,6 +2714,121 @@ trait RouteTrait {
 	 */
 	protected function defaultHookPrefix(): string {
 		return 'wpsp';
+	}
+
+	/**
+	 * Gửi giá trị mà action trả về rồi dừng, giống Laravel:
+	 *
+	 *   return view('...');                       return redirect('/...')->with('status', '...');
+	 *   return response()->json([...], 201);      return response()->download($file);
+	 *   return ['a' => 1];                        return 'Nội dung';
+	 *
+	 * null, true, false, số nguyên (vd: return include ...; return printf(...);): action đã tự in nội dung
+	 * → request chạy tiếp như bình thường.
+	 */
+	protected function sendReturnedResponse($result): void {
+		if ($result === null || is_bool($result) || is_int($result)) {
+			return;
+		}
+
+		// Controller dùng chung với REST API.
+		if (is_wp_error($result)) {
+			$result = rest_convert_error_to_response($result);
+		}
+
+		if ($result instanceof \WP_HTTP_Response) {
+			$this->sendHttpResponse($result);
+			exit;
+		}
+
+		$response = $this->runAction(fn() => Router::toResponse($this->request, $result));
+
+		// Không giữ tệp trong bộ đệm: tệp lớn sẽ hết bộ nhớ.
+		if ($response instanceof BinaryFileResponse || $response instanceof StreamedResponse) {
+			$this->discardOutput();
+		}
+
+		// Chỉ gửi một Cache-Control: giá trị mặc định của Laravel nhường cho giá trị WordPress đã đặt, vd: ở admin-ajax.php.
+		if (preg_grep('/^cache-control:/i', headers_list())) {
+			$this->hasDefaultCacheControl($response) ? $response->headers->remove('Cache-Control') : header_remove('Cache-Control');
+		}
+
+		$this->sendResponseAndExit($response);
+	}
+
+	/**
+	 * Cache-Control này do Laravel tự đặt, không phải do action khai báo.
+	 */
+	protected function hasDefaultCacheControl(Response $response): bool {
+		return in_array($response->headers->get('Cache-Control'), ['no-cache, private', 'private, must-revalidate', 'public'], true);
+	}
+
+	/**
+	 * Giá trị mà action của REST API trả về. Mảng, model, \WP_REST_Response, \WP_Error: WordPress tự xử lý.
+	 * Response của Laravel, API Resource và view → giữ đúng mã trạng thái, header, cookie và nội dung.
+	 */
+	protected function restResult($result) {
+		if ($result instanceof Responsable) {
+			$result = $this->runAction(fn() => $result->toResponse($this->request));
+		}
+		elseif ($result instanceof Renderable) {
+			$result = $this->runAction(fn() => Router::toResponse($this->request, $result));
+		}
+
+		if (!$result instanceof Response) {
+			return $result;
+		}
+
+		$result->prepare($this->request);
+
+		$isJson  = $result instanceof JsonResponse;
+		$headers = array_map(fn($values) => implode(', ', $values), $result->headers->allPreserveCaseWithoutCookies());
+
+		// Giá trị mặc định của Laravel: để WordPress tự đặt.
+		unset($headers['Date']);
+		if ($this->hasDefaultCacheControl($result)) {
+			unset($headers['Cache-Control']);
+		}
+		if ($isJson && ($headers['Content-Type'] ?? '') === 'application/json') {
+			unset($headers['Content-Type']);
+		}
+
+		foreach ($result->headers->getCookies() as $cookie) {
+			header('Set-Cookie: ' . $cookie, false);
+		}
+
+		$rest = new \WP_REST_Response($isJson ? $result->getData() : null, $result->getStatusCode(), $headers);
+
+		if ($isJson) {
+			return $rest;
+		}
+
+		return $this->serveRestContent($rest, function() use ($result) {
+			if ($result instanceof BinaryFileResponse || $result instanceof StreamedResponse) {
+				$this->discardOutput();
+			}
+
+			$result->sendContent();
+		});
+	}
+
+	/**
+	 * $result có phải một Response hoàn chỉnh (chuyển trang, JSON, tải tệp...) không.
+	 */
+	protected function isReturnedResponse($result): bool {
+		return $result instanceof Response || $result instanceof Responsable || $result instanceof \WP_HTTP_Response;
+	}
+
+	/**
+	 * HTML của view hoặc chuỗi mà action trả về, null = giá trị khác.
+	 */
+	protected function returnedHtml($result): ?string {
+		return match (true) {
+			is_string($result)             => $result,
+			$result instanceof Renderable  => $result->render(),
+			$result instanceof HtmlString  => $result->toHtml(),
+			default                        => null,
+		};
 	}
 
 	protected function sendResponseAndExit(Response $response): never {

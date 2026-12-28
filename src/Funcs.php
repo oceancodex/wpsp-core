@@ -467,7 +467,8 @@ class Funcs extends BaseInstances {
 	public function _getDBTablePrefix($withWpdbPrefix = true) {
 		if ($withWpdbPrefix) {
 			global $wpdb;
-			return ($wpdb->prefix ?? 'wp_') . ($this->_env('DB_TABLE_PREFIX', true) ?: $this->_config('database.table_prefix'));
+			// base_prefix như config/database.php: trên multisite, mọi site con dùng chung bảng của plugin.
+			return ($wpdb->base_prefix ?? 'wp_') . ($this->_env('DB_TABLE_PREFIX', true) ?: $this->_config('database.table_prefix'));
 		}
 		else {
 			return ($this->_env('DB_TABLE_PREFIX', true) ?: $this->_config('database.table_prefix'));
@@ -1214,7 +1215,8 @@ class Funcs extends BaseInstances {
 
 	public function _locale() {
 		if (function_exists('get_locale')) {
-			return get_locale();
+			// Trước hook "init" chưa biết người dùng là ai, nên chỉ có ngôn ngữ của website.
+			return did_action('init') ? determine_locale() : get_locale();
 		}
 		else {
 			return $this->_env('APP_LOCALE', true, 'en') ?: $this->_config('app.locale') ?: $this->_config('app.fallback_locale');
