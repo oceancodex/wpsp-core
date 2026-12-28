@@ -156,6 +156,12 @@ abstract class BaseAdminPage extends BaseInstances {
 			$this->forceInitSlug = $this->extraParams['route']?->args['force_init_slug'];
 		}
 
+		// Route và class không khai báo quyền → dùng $capability của class. Để null thì WordPress chặn mọi người (403), kể cả quản trị viên.
+		// Không có slug thì giữ null: có quyền sẽ hiện thêm một mục trống trong menu.
+		if (!$this->forceInitCapability && $this->forceInitSlug) {
+			$this->forceInitCapability = $this->capability;
+		}
+
 		// Set force init callback.
 		if (!$this->forceInitCallback && isset($this->extraParams['route']?->args['force_init_callback'])) {
 			$this->forceInitCallback = $this->extraParams['route']?->args['force_init_callback'];
