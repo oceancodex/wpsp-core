@@ -772,7 +772,8 @@ abstract class WPSP extends BaseInstances {
 			'lifetime'  => (int)($sessionConfig['lifetime'] ?? 120),
 			'path'      => $configSession['path'] ?? '/',
 			'domain'    => $configSession['domain'] ?? null,
-			'secure'    => (bool)($configSession['secure'] ?? true),
+			// Không khai báo: theo website như Laravel. Gắn Secure trên HTTP thì trình duyệt bỏ cookie, mất session.
+			'secure'    => (bool)($configSession['secure'] ?? is_ssl()),
 			'same_site' => $sessionConfig['same_site'] ?? 'Lax',
 		];
 	}
