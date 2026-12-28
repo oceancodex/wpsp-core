@@ -2,6 +2,7 @@
 
 namespace WPSPCORE;
 
+use Fruitcake\LaravelDebugbar\CollectorProviders\EventsCollectorCollectorProvider;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Container\Container;
@@ -29,6 +30,8 @@ use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
+use WPSPCORE\App\Integrations\LaravelDebugbar\EventsCollectorProvider;
+use WPSPCORE\App\Integrations\LaravelDebugbar\TimedDispatcher;
 use WPSPCORE\App\Support\SharedEnv;
 use WPSPCORE\App\Support\SharedState;
 use WPSPCORE\App\Traits\StoragePathTrait;
@@ -264,6 +267,17 @@ abstract class WPSP extends BaseInstances {
 			}
 
 			PackageTranslations::load($app);
+
+			// Tab Events của Debugbar cần giờ bắt đầu của từng event. Phải thay trước khi các provider dùng tới "events".
+			if (
+				$app['config']->get('app.debug') === true
+				&& $app['config']->get('app.debug_monitor') === true
+				&& !$app->runningInConsole()
+				&& class_exists(EventsCollectorCollectorProvider::class)
+			) {
+				$app->extend('events', fn($events) => TimedDispatcher::from($events));
+				$app->bind(EventsCollectorCollectorProvider::class, EventsCollectorProvider::class);
+			}
 		});
 
 		// Ghi nhớ biến nào đến từ .env của plugin này để plugin WPSP nạp sau không nhận nhầm.
