@@ -156,12 +156,6 @@ abstract class BaseAdminPage extends BaseInstances {
 			$this->forceInitSlug = $this->extraParams['route']?->args['force_init_slug'];
 		}
 
-		// Route và class không khai báo quyền → dùng $capability của class. Để null thì WordPress chặn mọi người (403), kể cả quản trị viên.
-		// Không có slug thì giữ null: có quyền sẽ hiện thêm một mục trống trong menu.
-		if (!$this->forceInitCapability && $this->forceInitSlug) {
-			$this->forceInitCapability = $this->capability;
-		}
-
 		// Set force init callback.
 		if (!$this->forceInitCallback && isset($this->extraParams['route']?->args['force_init_callback'])) {
 			$this->forceInitCallback = $this->extraParams['route']?->args['force_init_callback'];
@@ -423,6 +417,18 @@ abstract class BaseAdminPage extends BaseInstances {
 
 	private function addAdminMenuPageForce() {
 		add_action('admin_menu', function() {
+			// Hai kiểm tra dưới đây đặt ở lúc đăng ký, vì "beforeForceInit" vẫn có thể gán slug và quyền.
+
+			// Không có slug thì không đăng ký: slug rỗng làm WordPress trả 404 cho các trang ẩn (parent rỗng) của mọi plugin.
+			if (!$this->forceInitSlug) {
+				return;
+			}
+
+			// Route và class không khai báo quyền → dùng $capability của class. Để null thì WordPress chặn mọi người (403), kể cả quản trị viên.
+			if (!$this->forceInitCapability) {
+				$this->forceInitCapability = $this->capability;
+			}
+
 			$adminPage = $this->forceInitIsSubmenuPage ? $this->addSubMenuPageForce() : $this->addMenuPageForce();
 
 			// Hook sau khi add admin menu page hoặc submenu page.
