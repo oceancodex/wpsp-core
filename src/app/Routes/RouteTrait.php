@@ -762,8 +762,8 @@ trait RouteTrait {
 	 * Thứ tự:
 	 * 1) $args['parameters'] — params đã bind (controller middleware chạy ngay trước action).
 	 * 2) Action của route (RouteData::$callback) khai báo param $name kiểu Model
-	 *    → model binding từ named capture / query / POST (xem resolveModelParam()).
-	 * 3) Giá trị thô: named capture → query → POST (đã urldecode).
+	 *    → model binding (xem resolveModelParam()).
+	 * 3) Giá trị thô, đọc theo cùng thứ tự với action (xem routeInput()).
 	 *
 	 * Route chưa chạy getCallParams() khi middleware được đánh giá, nên phải tự
 	 * so khớp fullPath với URL hiện tại (xem routeMatchSources()).
@@ -789,19 +789,48 @@ trait RouteTrait {
 			}
 		}
 
-		foreach (['named', 'query', 'post'] as $source) {
-			if (array_key_exists($name, $sources[$source])) {
-				$value = $sources[$source][$name];
-				return is_string($value) ? urldecode($value) : $value;
-			}
-		}
+		unset($sources['args']);
 
-		return null;
+		return $this->routeInput($sources, $name)[1];
 	}
 
 	/**
-	 * Nguồn dữ liệu của route cho request hiện tại (giống nhánh "route khớp" của getCallParams()):
-	 * ['named' => named captures, 'query' => GET, 'post' => POST, 'args' => RouteData::$args].
+	 * Giá trị của tham số $name: lấy từ nguồn đầu tiên trong $sources có tham số đó.
+	 *
+	 * Middleware ("can:edit_post,id"), model binding và action đều phải đọc qua hàm này. Nếu mỗi nơi theo một thứ tự riêng thì
+	 * "?id=<bài của tôi>" gửi kèm POST "id=<bài của người khác>" qua được bước kiểm quyền, còn action lại nhận bài của người khác.
+	 *
+	 * @return array{0: bool, 1: mixed} [có tham số này?, giá trị].
+	 */
+	protected function routeInput(array $sources, string $name): array {
+		foreach ($sources as $values) {
+			if (array_key_exists($name, $values)) {
+				return [true, $values[$name]];
+			}
+		}
+
+		return [false, null];
+	}
+
+	/**
+	 * Dữ liệu của request theo thứ tự ưu tiên: capture trong đường dẫn → request attributes → POST → query.
+	 *
+	 * PHP đã giải mã GET / POST, capture được giải mã ở matchedRouteUri() / restRouteMatches(): không giải mã thêm lần nào nữa,
+	 * nếu không "C++" thành "C  " và "100%25" thành "100%".
+	 */
+	protected function requestSources(array $matches, $request, $wpRestRequest = null): array {
+		[$query, $post] = $this->requestInput($request, $wpRestRequest);
+
+		return [
+			'named'      => array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY),
+			'attributes' => $this->requestBag($request, 'attributes'),
+			'post'       => $post,
+			'query'      => $query,
+		];
+	}
+
+	/**
+	 * Nguồn dữ liệu của route cho request hiện tại (giống nhánh "route khớp" của getCallParams()), kèm RouteData::$args ở cuối.
 	 */
 	protected function routeMatchSources(RouteData $route, $request, $wpRestRequest = null): array {
 		$requestPath = (is_object($request) && method_exists($request, 'getRequestUri'))
@@ -819,14 +848,7 @@ trait RouteTrait {
 			$this->matchedRouteUri($route, $fullPath, $regexPath, $requestPath, $matches);
 		}
 
-		[$query, $post] = $this->requestInput($request, $wpRestRequest);
-
-		return [
-			'named' => array_filter((array)$matches, 'is_string', ARRAY_FILTER_USE_KEY),
-			'query' => $query,
-			'post'  => $post,
-			'args'  => (array)$route->args,
-		];
+		return $this->requestSources((array)$matches, $request, $wpRestRequest) + ['args' => (array)$route->args];
 	}
 
 	/**
@@ -840,7 +862,17 @@ trait RouteTrait {
 
 		$this->funcs->_pregMatch('#^/' . $namespace . '/(?:' . trim($regexPath, '\/') . ')$#iu', $wpRestRequest->get_route(), $matches);
 
-		return array_replace((array)$matches, $wpRestRequest->get_url_params());
+		$captures = array_replace((array)$matches, $wpRestRequest->get_url_params());
+
+		// "?rest_route=/ns/v1/a%20b": PHP đã giải mã khi đọc $_GET. "/wp-json/ns/v1/a%20b": WordPress giữ nguyên "%20".
+		return isset($_REQUEST['rest_route']) && !$this->isInternalRestRequest($wpRestRequest) ? $captures : $this->decodeCaptures($captures);
+	}
+
+	/**
+	 * Capture lấy từ URL còn ở dạng mã hóa ("a%20b") → giải mã một lần, giống $_GET.
+	 */
+	protected function decodeCaptures(array $matches): array {
+		return array_map(fn($value) => is_string($value) ? urldecode($value) : $value, $matches);
 	}
 
 	/**
@@ -901,16 +933,22 @@ trait RouteTrait {
 	}
 
 	/**
-	 * URL khớp với route, kèm các capture trong $matches; null nếu không khớp.
+	 * URL khớp với route, kèm các capture (đã giải mã) trong $matches; null nếu không khớp.
 	 *
-	 * Trang admin: thử cả bản viết lại theo thứ tự tham số của route (xem Funcs::_adminRouteUris()),
-	 * để action nhận đủ tham số khi URL viết khác thứ tự.
+	 * - Trang admin: thử cả bản viết lại theo thứ tự tham số của route (xem Funcs::_adminRouteUris()),
+	 *   để action nhận đủ tham số khi URL viết khác thứ tự.
+	 * - Trang front: thử đường dẫn không kèm query string trước, để "/blog/abc?utm=1" cho ra {slug} = "abc", không phải "abc?utm=1".
 	 */
 	protected function matchedRouteUri($route, $fullPath, $regexPath, $requestPath, &$matches = []): ?string {
-		$isAdminPage = $route instanceof RouteData && $route->type === 'AdminPages';
+		$uris = match ($route instanceof RouteData ? $route->type : null) {
+			'AdminPages'                      => $this->funcs->_adminRouteUris($fullPath, $requestPath),
+			'FrontPages', 'RewriteFrontPages' => $this->requestPathCandidates((string)$fullPath, (string)$requestPath),
+			default                           => [(string)$requestPath],
+		};
 
-		foreach ($isAdminPage ? $this->funcs->_adminRouteUris($fullPath, $requestPath) : [(string)$requestPath] as $uri) {
+		foreach ($uris as $uri) {
 			if ($this->funcs->_pregMatch('#' . $regexPath . '#iu', $uri, $matches) || $this->funcs->_pregMatch('#' . $fullPath . '#iu', $uri, $matches)) {
+				$matches = $this->decodeCaptures($matches);
 				return $uri;
 			}
 		}
@@ -918,6 +956,23 @@ trait RouteTrait {
 		$matches = [];
 
 		return null;
+	}
+
+	/**
+	 * Các dạng của URL hiện tại dùng để so khớp route, theo thứ tự ưu tiên.
+	 *
+	 * Query string và dấu "/" cuối không thuộc đường dẫn, nên /login?a=1 và /login/ vẫn khớp route "login".
+	 * Route tự bắt query string (có "\?" hoặc nhóm tên "queries") thì so với URL đầy đủ trước.
+	 */
+	protected function requestPathCandidates(string $fullPath, string $requestUri): array {
+		[$path, $query] = array_pad(explode('?', $requestUri, 2), 2, null);
+
+		$candidates = [$path, rtrim($path, '/')];
+		$full       = [$requestUri, rtrim($path, '/') . ($query === null ? '' : '?' . $query)];
+
+		$capturesQuery = str_contains($fullPath, '\\?') || str_contains($fullPath, '(?P<queries>');
+
+		return array_values(array_unique($capturesQuery ? array_merge($full, $candidates) : array_merge($candidates, $full)));
 	}
 
 	/**
@@ -1594,15 +1649,18 @@ trait RouteTrait {
 	 * - Regex route matching / Ajax route compatibility
 	 * - Fallback param build khi route không match
 	 * - Regex capture parsing (named + positional)
-	 * - Request source aggregation (attributes, POST, GET)
+	 * - Request source aggregation (attributes, POST, GET), chỉ với route HTTP
 	 * - Primitive param binding
 	 * - Class param binding (Request, __wpspConstruct, model binding nếu có)
 	 * - Metadata injection
 	 * - Request → route parameter bridging
 	 *
 	 * Thứ tự ưu tiên giá trị cho param PRIMITIVE (khi route match):
-	 *   0) WP hook args → 1) named capture (?P<name>) → 2) request attributes
-	 *   → 3) POST → 4) query string → 5) positional capture → 6) default value → null
+	 *   0) WP hook args → 1) $args truyền sẵn (đối số của shortcode, block, meta box...) → 2) named capture (?P<name>)
+	 *   → 3) request attributes → 4) POST → 5) query string → 6) positional capture → 7) default value → null
+	 *
+	 * Request attributes, POST, query chỉ dùng cho route HTTP (RouteData::isHttp()): đối số của shortcode, block, meta box,
+	 * cột, action, filter... do WordPress quyết định, nếu không thì "?content=..." trên URL thay được nội dung của shortcode.
 	 *
 	 * Param kiểu class: xem resolveClassParam() (khác nhau giữa CORE / LITE).
 	 * Param kiểu class không được resolve tại đây → KHÔNG đưa vào $callParams,
@@ -1700,21 +1758,23 @@ trait RouteTrait {
 		// QUAN TRỌNG: request đã gắn session, không capture request mới.
 		$baseRequest = $this->resolveCurrentRequest();
 
-		// Named groups (?P<name>) và positional captures (1..n).
-		$named      = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
-		$positional = $this->positionalCaptures($matches, $parameters);
+		$positional = $this->positionalCaptures($matches, $parameters); // Capture không có tên (1..n).
 
-		[$query, $post] = $this->requestInput($baseRequest, $args['wpRestRequest'] ?? null); // GET, POST
-		$attr           = $this->requestBag($baseRequest, 'attributes');                     // attributes
+		// "route" không phải đối số của action: route có thể khai báo {route}.
+		$sources = ['args' => array_diff_key($args, ['route' => true])] + $this->requestSources($matches, $baseRequest, $args['wpRestRequest'] ?? null);
+		$named   = $sources['named'];
 
-		$sources    = ['named' => $named, 'query' => $query, 'post' => $post, 'args' => $args];
+		if (($args['route'] ?? null) instanceof RouteData && !$args['route']->isHttp()) {
+			unset($sources['attributes'], $sources['post'], $sources['query']);
+		}
+
 		$callParams = [];
 		$posIndex   = 0;
 
 		foreach ($parameters as $param) {
 			$name = $param->getName();
 
-			// 0) Hook args của WordPress luôn ưu tiên cao nhất, không urldecode.
+			// 0) Hook args của WordPress luôn ưu tiên cao nhất.
 			if (array_key_exists($name, $hookArgs)) {
 				$callParams[$name] = $hookArgs[$name];
 				continue;
@@ -1729,41 +1789,26 @@ trait RouteTrait {
 				continue;
 			}
 
-			// 1) Nếu có named capture trùng tên param -> ưu tiên
-			if (array_key_exists($name, $named)) {
-				$value = $named[$name];
-			}
-			// 2) attributes (request attributes)
-			elseif (array_key_exists($name, $attr)) {
-				$value = $attr[$name];
-			}
-			// 3) POST (body)
-			elseif (array_key_exists($name, $post)) {
-				$value = $post[$name];
-			}
-			// 4) Query string
-			elseif (array_key_exists($name, $query)) {
-				$value = $query[$name];
-			}
-			// 5) Positional capture fallback
-			elseif (isset($positional[$posIndex])) {
-				$value = $positional[$posIndex++];
-			}
-			// 6) Default value from signature
-			elseif ($param->isDefaultValueAvailable()) {
-				$value = $param->getDefaultValue();
-			}
-			// ...$params không còn capture nào để nhận.
-			elseif ($param->isVariadic()) {
-				continue;
-			}
-			// 7) else null
-			else {
-				$value = null;
+			// 1-5) $args → named capture → request attributes → POST → query
+			[$found, $value] = $this->routeInput($sources, $name);
+
+			if (!$found) {
+				// 6) Positional capture fallback
+				if (isset($positional[$posIndex])) {
+					$value = $positional[$posIndex++];
+				}
+				// 7) Default value from signature
+				elseif ($param->isDefaultValueAvailable()) {
+					$value = $param->getDefaultValue();
+				}
+				// ...$params không còn capture nào để nhận.
+				elseif ($param->isVariadic()) {
+					continue;
+				}
+				// else null
 			}
 
-			// Nếu là string, decode URL-encoded values (an toàn)
-			$callParams[$name] = is_string($value) ? urldecode($value) : $value;
+			$callParams[$name] = $value;
 		}
 
 		// Meta luôn ghi đè.
@@ -1780,7 +1825,7 @@ trait RouteTrait {
 		// — giúp lấy được $routeParams['endpoint'] trong middleware hoặc log.
 		foreach ($named as $k => $v) {
 			if (!array_key_exists($k, $callParams)) {
-				$callParams[$k] = is_string($v) ? urldecode($v) : $v;
+				$callParams[$k] = $v;
 			}
 		}
 
@@ -1815,15 +1860,17 @@ trait RouteTrait {
 	 * Resolve 1 param kiểu class trong getCallParams().
 	 *
 	 * Thứ tự:
-	 * 1) Request → request hiện tại (xem resolveRequestForType()).
-	 * 2) Eloquent Model → model binding, chỉ khi route khớp ($sources !== null)
+	 * 1) Đối số truyền sẵn đã đúng kiểu ($sources['args']) → dùng luôn. \WP_REST_Request nhận request REST đang xử lý,
+	 *    dù tham số tên gì ($request, $wpRestRequest...); nếu để container tự tạo thì action nhận một request rỗng.
+	 * 2) Request → request hiện tại (xem resolveRequestForType()).
+	 * 3) Eloquent Model → model binding, chỉ khi route khớp ($sources !== null)
 	 *    và chỉ ở bản có ORM (xem resolveModelParam()).
-	 * 3) "__wpspConstruct" → tự khởi tạo class (xem injectConstructProperty()).
+	 * 4) "__wpspConstruct" → tự khởi tạo class (xem injectConstructProperty()).
 	 *
-	 * Trong "__wpspConstruct", giá trị resolve được ở bước 1 / 2 cũng được gán
-	 * thành property cùng tên, giống bước 3.
+	 * Trong "__wpspConstruct", giá trị resolve được ở bước 1 / 2 / 3 cũng được gán
+	 * thành property cùng tên, giống bước 4.
 	 *
-	 * @param array|null $sources ['named', 'query', 'post', 'args'] khi route khớp, null khi không khớp.
+	 * @param array|null $sources Xem requestSources(), kèm 'args', khi route khớp; null khi không khớp.
 	 *
 	 * @return array{0: bool, 1: mixed} [đã resolve?, giá trị]. Chưa resolve → container / manual DI tự inject.
 	 */
@@ -1831,7 +1878,19 @@ trait RouteTrait {
 		$name        = $param->getName();
 		$isConstruct = $method === '__wpspConstruct';
 
-		// 1) Request
+		// 1) Đối số truyền sẵn
+		$given = $sources['args'][$name] ?? null;
+		if (!$given instanceof $className && is_a($className, \WP_REST_Request::class, true)) {
+			$given = $sources['args']['wpRestRequest'] ?? null;
+		}
+		if ($given instanceof $className) {
+			if ($isConstruct) {
+				$this->assignConstructProperty($name, $given, $className);
+			}
+			return [true, $given];
+		}
+
+		// 2) Request
 		$request = $this->resolveRequestForType($className);
 		if ($request !== null) {
 			if ($isConstruct) {
@@ -1840,7 +1899,7 @@ trait RouteTrait {
 			return [true, $request];
 		}
 
-		// 2) Model binding
+		// 3) Model binding
 		if ($sources !== null) {
 			[$isModel, $model] = $this->resolveModelParam($param, $className, $sources);
 			if ($isModel) {
@@ -1851,7 +1910,7 @@ trait RouteTrait {
 			}
 		}
 
-		// 3) __wpspConstruct
+		// 4) __wpspConstruct
 		if ($isConstruct && class_exists($className)) {
 			$instance = $this->injectConstructProperty($name, $className);
 			if ($instance !== null) {
@@ -2768,8 +2827,8 @@ trait RouteTrait {
 	 */
 	protected function resolveModelParam(\ReflectionParameter $param, string $className, array $sources): array {
 		if (is_subclass_of($className, OptionModel::class) || is_a($className, UserModel::class, true)) {
-			$name  = $param->getName();
-			$id    = $sources['named'][$name] ?? $sources['query'][$name] ?? $sources['post'][$name] ?? null;
+			unset($sources['attributes']);
+			$id    = $this->routeInput($sources, $param->getName())[1];
 			$model = is_scalar($id) && $id !== '' ? $className::find($id) : null;
 
 			if (!$model && !$param->allowsNull()) {
@@ -3438,7 +3497,7 @@ trait RouteTrait {
 	/**
 	 * Eloquent model binding cho 1 param.
 	 *
-	 * - Có ID (named capture → query → POST → $args): findOrFail(ID).
+	 * - Có ID (đọc theo cùng thứ tự với các tham số khác, xem routeInput()): findOrFail(ID).
 	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi dừng với mã 404.
 	 *   Lỗi khác khi truy vấn → ghi log rồi dừng với mã 500.
 	 * - Không có ID, param có default: thử findOrFail(default),
@@ -3448,16 +3507,8 @@ trait RouteTrait {
 	 * @return mixed Model instance, giá trị default, hoặc null.
 	 */
 	protected function resolveModelBinding(string $className, \ReflectionParameter $param, array $sources) {
-		$name    = $param->getName();
-		$modelId = null;
-
-		// Ưu tiên named group (?P<user_id>)
-		foreach (['named', 'query', 'post', 'args'] as $source) {
-			if (array_key_exists($name, $sources[$source] ?? [])) {
-				$modelId = $sources[$source][$name];
-				break;
-			}
-		}
+		unset($sources['attributes']);
+		$modelId = $this->routeInput($sources, $param->getName())[1];
 
 		// Nếu có ID → binding. Nhớ theo request: 'can:' middleware và action dùng chung
 		// 1 lần query (middleware bind trước, getCallParams() bind lại ngay sau đó).

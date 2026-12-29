@@ -152,7 +152,8 @@ class RouteRegexParser {
 		preg_match_all('/\(\?P<([^>]+)>/', $optional, $m);
 
 		foreach ($m[1] as $name) {
-			if (!array_key_exists($name, $params)) {
+			// $params có thể là null / true: route('ten', null, true), route('ten', true).
+			if (!is_array($params) || !array_key_exists($name, $params)) {
 				return '';
 			}
 		}

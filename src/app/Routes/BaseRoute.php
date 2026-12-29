@@ -335,21 +335,30 @@ abstract class BaseRoute extends BaseInstances {
 	protected function ignoreRoute(string $method, string $reason): object {
 		$this->pending = [];
 
-		$caller = '';
+		return static::reportIgnoredRoute(
+			'Route::' . $method,
+			$this->routeType() . ' route ignored. ' . $reason . ' Supported: ' . implode(', ', [...static::HTTP_METHODS, 'match', 'any', ...static::HOOK_METHODS]) . '.'
+		);
+	}
+
+	/**
+	 * Báo cho tác giả biết một route bị bỏ, kèm vị trí trong tệp route.
+	 *
+	 * @return object Nhận mọi lời gọi nối tiếp (->name(), ->middleware()...) mà không làm gì.
+	 */
+	public static function reportIgnoredRoute(string $method, string $message): object {
 		foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-			if (isset($frame['file']) && $frame['file'] !== __FILE__) {
-				$caller = ' (' . $frame['file'] . ':' . $frame['line'] . ')';
+			if (isset($frame['file']) && !in_array($frame['file'], [__FILE__, __DIR__ . DIRECTORY_SEPARATOR . 'RouteData.php'], true)) {
+				$message .= ' (' . $frame['file'] . ':' . $frame['line'] . ')';
 				break;
 			}
 		}
 
-		$message = $this->routeType() . ' route ignored. ' . $reason . ' Supported: ' . implode(', ', [...static::HTTP_METHODS, 'match', 'any', ...static::HOOK_METHODS]) . '.' . $caller;
-
-		_doing_it_wrong('Route::' . $method, esc_html($message), '');
+		_doing_it_wrong($method, esc_html($message), '');
 
 		// _doing_it_wrong() không ghi gì khi tắt WP_DEBUG.
 		if (!WP_DEBUG) {
-			error_log('Route::' . $method . '(): ' . $message);
+			error_log($method . '(): ' . $message);
 		}
 
 		return new class {

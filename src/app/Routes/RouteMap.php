@@ -72,6 +72,12 @@ class RouteMap extends BaseInstances {
 		];
 	}
 
+	public function remove($route) {
+		if ($route->name !== null && ($this->map[$route->type][$route->name]['route_data'] ?? null) === $route) {
+			unset($this->map[$route->type][$route->name]);
+		}
+	}
+
 	public function build() {
 		$filePath             = $this->funcs->_getMainPath('/.wpsp-routes.json');
 		$prepareMap           = [];

@@ -121,6 +121,12 @@ abstract class BaseTaxonomy extends BaseInstances {
 	public function init($taxonomy = null) {
 		$taxonomy = $this->taxonomy ?? $taxonomy;
 		if ($taxonomy) {
+			// Bỏ các label null để WordPress dùng label mặc định.
+			$this->args->labels = array_filter(
+				(array) $this->args->labels,
+				fn($v) => $v !== null
+			);
+
 //			add_action('init', function() use ($taxonomy) {
 				register_taxonomy($taxonomy, $this->object_type, $this->args);
 //			});

@@ -45,6 +45,9 @@ class RouteData {
 	 */
 	protected $siblings = [];
 
+	/** RouteManager đã chạy route này chưa (xem __call()). */
+	protected $executed = false;
+
 	/**
 	 * Khởi tạo route data
 	 *
@@ -273,6 +276,10 @@ class RouteData {
 		$this->siblings = $siblings;
 	}
 
+	public function markExecuted(): void {
+		$this->executed = true;
+	}
+
 	/**
 	 * Chuẩn hoá + loại trùng middleware từ group, giữ nguyên 'relation' key.
 	 *
@@ -418,6 +425,13 @@ class RouteData {
 		return (bool)$matched;
 	}
 
+	/**
+	 * Route ứng với một request HTTP, không phải hook (action(), filter()) hay thành phần WordPress (shortcode, block, meta box...).
+	 */
+	public function isHttp(): bool {
+		return in_array($this->type, self::HTTP_TYPES, true) && !in_array($this->method, ['action', 'filter'], true);
+	}
+
 	public function uri(): string {
 		return (string)$this->fullPath;
 	}
@@ -484,6 +498,31 @@ class RouteData {
 	public function getControllerClass(): ?string {
 		$class = is_array($this->callback) ? ($this->callback[0] ?? null) : null;
 		return is_object($class) ? get_class($class) : $class;
+	}
+
+	/**
+	 * Method chưa hỗ trợ, gọi nối tiếp trong tệp route: where(), withoutMiddleware(), missing(), defaults()... hoặc gõ sai tên.
+	 *
+	 * Tệp route chạy ở mọi request, nên để PHP báo "undefined method" thì cả website lỗi 500 chỉ vì một route.\
+	 * Bỏ hẳn route đó và ghi log, không giữ lại route: ->where('file', '[a-z]+') hay ->midleware(Admin::class) bị lờ đi
+	 * sẽ mở ra một route không còn ràng buộc, không còn kiểm quyền.
+	 */
+	public function __call($method, $arguments) {
+		// Route đã chạy: lời gọi này không nằm trong tệp route (vd: package gọi request()->route()->...) → báo lỗi như bình thường.
+		if ($this->executed) {
+			throw new \BadMethodCallException(sprintf('Method %s::%s does not exist.', static::class, $method));
+		}
+
+		foreach ([$this, ...$this->siblings] as $route) {
+			$this->funcs->_getRouteManager()?->removeRoute($route);
+			$this->funcs->_getRouteMap()?->remove($route);
+		}
+
+		return BaseRoute::reportIgnoredRoute(
+			'Route::' . $this->method . '()->' . $method,
+			sprintf('%s route [%s] ignored. This method does not exist. Supported: name, middleware, can, namespace, version.', $this->type, $this->fullPath)
+			. (stripos($method, 'where') === 0 ? ' To limit a parameter, write the pattern in the path: (?P<id>\d+).' : '')
+		);
 	}
 
 	/** Giống Laravel: $route->id là tham số "id" của route. */

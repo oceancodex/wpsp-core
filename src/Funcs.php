@@ -1121,8 +1121,17 @@ class Funcs extends BaseInstances {
 
 		// Nếu còn args → append query string
 		if (!empty($args) && is_array($args)) {
-			$finalUrl = add_query_arg($args, $finalUrl);
-			$finalUrl = rawurldecode($finalUrl);
+			if ($sanitize) {
+				// add_query_arg() không mã hóa giá trị: phải mã hóa trước, nếu không "a&b" bị tách thành hai tham số,
+				// "C++" mất dấu "+", phần sau "#" bị cắt.
+				array_walk_recursive($args, function(&$value) {
+					$value = is_string($value) ? rawurlencode($value) : $value;
+				});
+				$finalUrl = add_query_arg($args, $finalUrl);
+			}
+			else {
+				$finalUrl = rawurldecode(add_query_arg($args, $finalUrl));
+			}
 		}
 
 		// Cleanup
@@ -1635,6 +1644,11 @@ class Funcs extends BaseInstances {
 		// Query params dạng: param={id}
 		$pattern = preg_replace_callback('/(\w+)=\{(\w+)}/', function($m) {
 			return $m[1] . '=(?P<' . $m[2] . '>[^&]+)';
+		}, $pattern);
+
+		// "/{id?}": bỏ trống tham số thì bỏ luôn dấu "/" phía trước, để "blog/{slug?}" khớp cả "/blog" lẫn "/blog/abc".
+		$pattern = preg_replace_callback('/\/\{(\w+)\?}/', function($m) {
+			return '(?:\/(?P<' . $m[1] . '>[^\/]+))?';
 		}, $pattern);
 
 		// Query params dạng: {id?}

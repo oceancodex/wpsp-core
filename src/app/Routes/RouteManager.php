@@ -180,6 +180,16 @@ class RouteManager extends BaseInstances {
 	}
 
 	/**
+	 * Bỏ một route đã lưu, khi chưa chạy route đó (xem RouteData::__call()).
+	 */
+	public function removeRoute(RouteData $route) {
+		$keep = fn($item) => $item !== $route;
+
+		$this->routes                     = array_values(array_filter($this->routes, $keep));
+		$this->routeByTypes[$route->type] = array_values(array_filter($this->routeByTypes[$route->type] ?? [], $keep));
+	}
+
+	/**
 	 * Lấy toàn bộ route đã tạo.
 	 */
 	public function all() {
@@ -199,6 +209,8 @@ class RouteManager extends BaseInstances {
 	 * @return void
 	 */
 	public function executeRoute($routeItem) {
+		$routeItem->markExecuted();
+
 		$type          = $routeItem->type;
 		$route         = $routeItem->route;
 //		$parentRoute   = '\\' . trim($routeItem->parentRoute, '\\');

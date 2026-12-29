@@ -86,7 +86,7 @@ class PostTypeData {
 	public $template_lock;
 	public $_builtin;
 //	public $_edit_link;                           // Warning: This attribute may affect post editing.
-//	public $query_var;                            // Warning: This attribute can affect article viewing beyond the frontend.
+	public $query_var;                            // Warning: This attribute can affect article viewing beyond the frontend.
 
 	// Custom properties.
 	public $preparedName = null;
@@ -138,7 +138,7 @@ class PostTypeData {
 		$this->taxonomies                      = [];
 		$this->has_archive                     = false;
 		$this->rewrite                         = true;  // false, ['slug' => $this->post_type ?? null, 'with_front' => true, 'feeds' => true, 'pages' => true, 'ep_mask' => 0];
-//		$this->query_var                       = false;
+		$this->query_var                       = true;  // true: tên post type, false: tắt, chuỗi: tên khác.
 		$this->can_export                      = true;  // true, false
 		$this->delete_with_user                = false; // true, false, null
 //		$this->template                        = [];
