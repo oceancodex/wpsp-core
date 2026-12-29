@@ -56,9 +56,18 @@ abstract class BaseNavigationMenu extends BaseInstances {
 
 	public function renderNavMenu() {
 		$args = array_filter($this->args->toArray(), fn($value) => $value !== null);
-		if (wp_get_nav_menu_object($args['menu'])) {
+
+		// Có menu theo "menu", hoặc có menu được gán cho "theme_location".
+		if (wp_get_nav_menu_object($args['menu']) || (!empty($args['theme_location']) && has_nav_menu($args['theme_location']))) {
 			return wp_nav_menu($args);
 		}
+
+		// Gọi thẳng fallback thay vì để wp_nav_menu() gọi: khi không có "theme_location",
+		// wp_nav_menu() sẽ lấy đại một menu bất kỳ đang có mục.
+		if (!empty($args['fallback_cb']) && is_callable($args['fallback_cb'])) {
+			return call_user_func($args['fallback_cb'], $args);
+		}
+
 		return false;
 	}
 

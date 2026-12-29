@@ -162,11 +162,14 @@ trait CommandsTrait {
 		}
 	}
 
-	public function addClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass) {
-		return $this->withRouteLock($routeName, fn() => $this->writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass));
+	/**
+	 * @param bool $atEnd Thêm route vào cuối hàm. Mặc định là đầu hàm, để route mới không bị một route tổng quát hơn đứng trước che mất.
+	 */
+	public function addClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass, $atEnd = false) {
+		return $this->withRouteLock($routeName, fn() => $this->writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass, $atEnd));
 	}
 
-	protected function writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass) {
+	protected function writeClassToRoute($routeName, $findFunction, $newLineForFindFunction, $newLineUseClass, $atEnd = false) {
 		$routeContent = $this->getRouteContent($routeName);
 
 		// Dòng route này đã có (không tính dòng bị chú thích) → không thêm lần nữa.
@@ -176,13 +179,48 @@ trait CommandsTrait {
 
 		$this->ensureNoImportConflict($routeName, $routeContent, $newLineUseClass);
 
-		$routeContent = preg_replace('/public function ' . $findFunction . '([\S\s]*?)\{/iu', 'public function ' . $findFunction . "$1{\n" . $newLineForFindFunction, $routeContent);
+		$appended     = $atEnd ? $this->appendToFunction($routeContent, $findFunction, $newLineForFindFunction) : null;
+		$routeContent = $appended ?? preg_replace('/public function ' . $findFunction . '([\S\s]*?)\{/iu', 'public function ' . $findFunction . "$1{\n" . $newLineForFindFunction, $routeContent);
 		if (!strpos($routeContent, $newLineUseClass)) {
 			$routeContent = preg_replace('/(\n\s*)class ' . $routeName . ' \{/iu', "\n" . $newLineUseClass . '$1class ' . $routeName . ' {', $routeContent);
 		}
 		$this->saveRouteContent($routeName, $routeContent);
 
 		return true;
+	}
+
+	/**
+	 * Thêm một dòng vào cuối thân hàm. Đọc bằng tokenizer vì chuỗi và chú thích trong tệp route cũng có dấu ngoặc nhọn.
+	 *
+	 * @return string|null Null nếu không tìm được hàm.
+	 */
+	protected function appendToFunction($content, $function, $newLine) {
+		if (!function_exists('token_get_all')) return null;
+
+		$offset = 0;	// Vị trí của token đang đọc.
+		$depth  = 0;	// Số ngoặc nhọn đang mở trong hàm.
+		$found  = false;
+		$last   = null;	// Token liền trước, không tính khoảng trắng.
+
+		foreach (token_get_all($content) as $token) {
+			[$id, $text] = is_array($token) ? $token : [$token, $token];
+
+			if (!$found) {
+				$found = $id === T_STRING && $last === T_FUNCTION && strcasecmp($text, $function) === 0;
+				if ($id !== T_WHITESPACE) $last = $id;
+			}
+			elseif ($id === '{' || $id === T_CURLY_OPEN || $id === T_DOLLAR_OPEN_CURLY_BRACES) {
+				$depth++;
+			}
+			elseif ($id === '}' && --$depth === 0) {
+				$eol = str_contains($content, "\r\n") ? "\r\n" : "\n";
+				return rtrim(substr($content, 0, $offset)) . $eol . $newLine . $eol . "\t" . substr($content, $offset);
+			}
+
+			$offset += strlen($text);
+		}
+
+		return null;
 	}
 
 	/**

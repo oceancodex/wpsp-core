@@ -94,7 +94,7 @@ abstract class BaseCommentColumn extends BaseInstances {
 				}
 
 				// Nếu không có after_column, sử dụng position
-				elseif ($this->position) {
+				elseif (is_numeric($this->position)) { // 0 là vị trí đầu tiên.
 					$position = (int)$this->position;
 					$i = 0;
 

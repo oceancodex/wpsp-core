@@ -64,9 +64,14 @@ class {{ class_name }} extends BaseNavigationMenu {
 	 *
 	 */
 
+	/**
+	 * Chạy khi menu chưa tồn tại. Giống wp_nav_menu(): "echo" là true thì tự in ra, false thì trả về chuỗi.
+	 */
 	public function fallback() {
-		return function () {
-			return '{{ name }} fallback...';
+		return function($args) {
+			$html = '{{ name }} fallback...';
+			if (empty($args['echo'])) return $html;
+			echo $html;
 		};
 	}
 

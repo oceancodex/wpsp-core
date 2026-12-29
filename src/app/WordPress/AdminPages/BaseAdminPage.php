@@ -47,6 +47,8 @@ abstract class BaseAdminPage extends BaseInstances {
 
 	public $callback_function      = null;
 
+	private $calledAssets          = false;
+
 	/*
 	 *
 	 */
@@ -735,7 +737,8 @@ abstract class BaseAdminPage extends BaseInstances {
 	}
 
 	public function assets() {
-//		if ($this->calledAssets) return;
+		// Hàm này được gọi ở cả "init" và "load-{admin_page}", chỉ đăng ký một lần để styles(), scripts() không chạy lặp lại.
+		if ($this->calledAssets) return;
 
 		add_action('admin_enqueue_scripts', function() {
 			/**
@@ -756,7 +759,7 @@ abstract class BaseAdminPage extends BaseInstances {
 			}
 		}, 9999999999);
 
-//		$this->calledAssets = true;
+		$this->calledAssets = true;
 	}
 
 //	public function styles() {}

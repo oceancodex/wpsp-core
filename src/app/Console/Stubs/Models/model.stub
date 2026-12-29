@@ -3,6 +3,7 @@ namespace {{ root_namespace }}\App\Models;
 
 use Illuminate\Database\Eloquent\SoftDeletes;
 use {{ root_namespace }}\App\Widen\Traits\InstancesTrait;
+use {{ root_namespace }}\Funcs;
 use {{ core_namespace }}\Database\Base\BaseModel;
 use {{ core_namespace }}\Traits\ObserversTrait;
 

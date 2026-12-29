@@ -39,6 +39,10 @@ abstract class BaseListTable extends \WP_List_Table {
 		// Cần gọi __construct của parent trước.
 		parent::__construct($this->args);
 
+		// Hai phần chuẩn hóa bên dưới cần "funcs". Không chuyển baseInstanceConstruct() lên đây được,
+		// vì customProperties() chạy trong đó và cần "itemsPerPageKey" đã chuẩn hóa.
+		$this->beforeInstanceConstruct();
+
 		// Chuẩn hóa "allowScreenIds".
 		if (!$this->allowScreenIds) {
 			$this->allowScreenIds = $this->funcs?->_slugParams(['page']);

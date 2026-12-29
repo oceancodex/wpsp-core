@@ -118,7 +118,7 @@ trait AdminPageMetaBoxesTrait {
 			}
 			else {
 				$sortedAdminPageMetaBoxes['hidden'] = $metaboxes['hidden'] ?? [];
-				update_user_meta(get_current_user_id(), 'metaboxhidden_' . $pageNow, array_keys($metaboxes['hidden']));
+				update_user_meta(get_current_user_id(), 'metaboxhidden_' . $pageNow, array_keys($metaboxes['hidden'] ?? []));
 			}
 		}
 

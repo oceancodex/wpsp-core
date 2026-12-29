@@ -152,7 +152,8 @@ class MakeAdminPageCommand extends Command {
 		 * Thêm class vào route.
 		 * ---
 		 */
-		$this->addClassToRoute('AdminPages', 'admin_pages', $func, $use);
+		// Thêm vào cuối hàm: WordPress cần menu cha được đăng ký trước menu con.
+		$this->addClassToRoute('AdminPages', 'admin_pages', $func, $use, true);
 
 		// Done.
 		$this->info("Created new admin page: {$path}");
