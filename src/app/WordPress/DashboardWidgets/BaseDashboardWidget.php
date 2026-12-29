@@ -54,12 +54,10 @@ abstract class BaseDashboardWidget extends BaseInstances {
 				function($post, $callback_args) use ($widget_id, $requestPath) {
 					return $this->autoResolveAndCall($widget_id, $this->extraParams['full_path'], $requestPath, $this, $this->callback_function, ['post' => $post, 'callback_args' => $callback_args]);
 				},
-				function($post, $callback_args) use ($widget_id, $requestPath) {
-					if (method_exists($this, 'control_callback')) {
-						return $this->autoResolveAndCall($widget_id, $this->extraParams['full_path'], $requestPath, $this, 'control_callback', ['post' => $post, 'callback_args' => $callback_args]);
-					}
-					return null;
-				},
+				// Không có method control_callback() → null, để WordPress không hiện nút "Configure" dẫn tới form trống.
+				method_exists($this, 'control_callback') ? function($post, $callback_args) use ($widget_id, $requestPath) {
+					return $this->autoResolveAndCall($widget_id, $this->extraParams['full_path'], $requestPath, $this, 'control_callback', ['post' => $post, 'callback_args' => $callback_args]);
+				} : null,
 				$this->callback_args,
 				$this->context,
 				$this->priority

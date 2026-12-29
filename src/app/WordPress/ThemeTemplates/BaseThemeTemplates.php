@@ -13,6 +13,9 @@ abstract class BaseThemeTemplates extends BaseInstances {
 
 	public $callback_function = null;
 
+	/** Tên các template của WPSP, xem readOldTemplateValue(). */
+	private static array $names = [];
+
 	/*
 	 *
 	 */
@@ -21,6 +24,7 @@ abstract class BaseThemeTemplates extends BaseInstances {
 		$this->overrideCallbackFunction($this->extraParams['callback_function'] ?? null);
 		$this->overrideName($this->extraParams['full_path']);
 		$this->templateInclude();
+		$this->supportOldTemplateValue();
 	}
 
 	/*
@@ -82,13 +86,8 @@ abstract class BaseThemeTemplates extends BaseInstances {
 		}
 
 		add_filter('theme_' . $postType . 'templates', function($templates) use ($name) {
-			if ($this->path) {
-				$name .= '|' . preg_replace('/\/|\\\/iu', '%%slash%%', $this->path);
-			}
-			else {
-				$name .= '.php';
-			}
-			$templates[$name] = $this->label ?? $this->funcs->_config('app.short_name') . ' - Custom template';
+			// Chỉ lưu tên, không lưu $this->path: giá trị này hiện công khai ở REST API, và đường dẫn đổi khi website chuyển máy chủ.
+			$templates[$name . '.php'] = $this->label ?? $this->funcs->_config('app.short_name') . ' - Custom template';
 			return $templates;
 		}, $this->extraParams['priority'] ?? 10);
 	}
@@ -108,30 +107,53 @@ abstract class BaseThemeTemplates extends BaseInstances {
 	private function templateInclude() {
 		if ($this->mainPath) {
 			add_filter('template_include', function($template) {
-				global $post;
-				if ($post) {
-					$seletedTemplate = get_post_meta($post->ID, '_wp_page_template', true);
-					if ($seletedTemplate) {
-						$seletedTemplate     = explode('|', $seletedTemplate);
-						$seletedTemplateName = $seletedTemplate[0] ?? null;
-						$seletedTemplatePath = $seletedTemplate[1] ?? null;
-						if ($seletedTemplateName == $this->name || $seletedTemplateName == $this->name . '.php') {
-							if ($seletedTemplatePath) {
-								$seletedTemplatePath = preg_replace('/%%slash%%/iu', '/', $seletedTemplatePath);
-							}
-							$filePath = $seletedTemplatePath ?? $this->funcs->_getResourcesPath('/views/theme-templates/' . $seletedTemplateName);
-							if (file_exists($filePath)) {
-								return $filePath;
-							}
-							elseif ($this->funcs->_config('app.debug')) {
-								echo '<pre style="background:white;z-index:9999;position:relative;color:red;">'; print_r('Template file not found: ' . $filePath); echo '</pre>';
-							}
-						}
+				// Trang tìm kiếm, chuyên mục, blog...: global $post là bài đầu tiên của danh sách, không phải trang đang mở.
+				if (!is_singular() || is_embed()) {
+					return $template;
+				}
+
+				$seletedTemplateName = get_post_meta(get_queried_object_id(), '_wp_page_template', true);
+
+				if ($seletedTemplateName && ($seletedTemplateName == $this->name || $seletedTemplateName == $this->name . '.php')) {
+					$filePath = $this->path ?: $this->funcs->_getResourcesPath('/views/theme-templates/' . $seletedTemplateName);
+					if (file_exists($filePath)) {
+						return $filePath;
+					}
+					elseif ($this->funcs->_config('app.debug')) {
+						echo '<pre style="background:white;z-index:9999;position:relative;color:red;">'; print_r('Template file not found: ' . $filePath); echo '</pre>';
 					}
 				}
+
 				return $template;
 			}, 9999999999);
 		}
+	}
+
+	/*
+	 *
+	 */
+
+	/**
+	 * Bản trước lưu "{tên}|{đường dẫn tuyệt đối}" cho template có $path. Đọc giá trị đó như "{tên}.php", để trang đã chọn
+	 * template từ trước vẫn hiển thị đúng và đường dẫn trên máy chủ không còn hiện ở REST API.
+	 */
+	private function supportOldTemplateValue() {
+		if (!self::$names) {
+			add_filter('get_post_metadata', [self::class, 'readOldTemplateValue'], 10, 3);
+		}
+
+		self::$names[$this->name] = true;
+	}
+
+	public static function readOldTemplateValue($value, $postId, $key) {
+		if ($key !== '_wp_page_template' || $value !== null) {
+			return $value;
+		}
+
+		$meta = wp_cache_get($postId, 'post_meta') ?: (update_meta_cache('post', [$postId])[$postId] ?? []);
+		$name = strstr((string)($meta['_wp_page_template'][0] ?? ''), '|', true);
+
+		return $name !== false && isset(self::$names[$name]) ? [$name . '.php'] : null;
 	}
 
 }

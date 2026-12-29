@@ -14,10 +14,11 @@ abstract class BaseNavigationMenu extends BaseInstances {
 
 	public  $args 				  = null;
 
+	// null = không khai báo → dùng giá trị mặc định của wp_nav_menu().
 	public  $menu                 = null;
-	public  $menu_class           = '';
+	public  $menu_class           = null;
 	public  $menu_id              = '';            // The "id" attribute of the <ul> element.
-	public  $container            = '';
+	public  $container            = null;          // false hoặc '' = không có thẻ bao ngoài.
 	public  $container_class      = '';
 	public  $container_id         = '';
 	public  $container_aria_label = '';
@@ -30,8 +31,8 @@ abstract class BaseNavigationMenu extends BaseInstances {
 	public  $depth                = 0;
 	public  $walker               = null;
 	public  $theme_location       = '';
-	public  $items_wrap           = '';
-	public  $item_spacing         = '';            // 'preserve' or 'discard'
+	public  $items_wrap           = null;
+	public  $item_spacing         = null;          // 'preserve' or 'discard'
 
 	/*
 	 *
@@ -54,7 +55,7 @@ abstract class BaseNavigationMenu extends BaseInstances {
 	 */
 
 	public function renderNavMenu() {
-		$args = $this->args->toArray();
+		$args = array_filter($this->args->toArray(), fn($value) => $value !== null);
 		if (wp_get_nav_menu_object($args['menu'])) {
 			return wp_nav_menu($args);
 		}
@@ -67,21 +68,18 @@ abstract class BaseNavigationMenu extends BaseInstances {
 
 	protected function prepareArguments() {
 		foreach ($this->toArray() as $key => $value) {
+			// "items_wrap" rỗng thì wp_nav_menu() không in ra mục nào.
+			if ($value === null || ($key === 'items_wrap' && $value === '')) {
+				continue;
+			}
+
 			if (property_exists($this->args, $key)) {
 				$this->args->{$key} = $value;
 			}
 		}
 
-		// Unset "items_wrap" if it's empty.
-//		if (isset($this->items_wrap) && $this->items_wrap) {
-//			$this->args->items_wrap = $this->items_wrap;
-//		}
-//		else {
-//			unset($this->args->items_wrap);
-//		}
-
-		// Default menu name.
-		$this->args->menu = $this->args->menu ?: strtolower(basename(static::class));
+		// Default menu name. basename() chỉ tách được "\" trên Windows.
+		$this->args->menu = $this->args->menu ?: strtolower(basename(str_replace('\\', '/', static::class)));
 	}
 
 }

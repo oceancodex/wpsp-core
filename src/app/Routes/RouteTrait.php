@@ -4,16 +4,19 @@ namespace WPSPCORE\App\Routes;
 
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Container\BoundMethod;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Support\Renderable;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Exceptions\OriginMismatchException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as LaravelResponse;
 use Illuminate\Routing\Router;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Facade;
@@ -31,6 +34,7 @@ use WPSPCORE\App\Database\UserModel;
 use WPSPCORE\App\Exceptions\Handler as ExceptionHandler;
 use WPSPCORE\App\Http\Middleware\ThrottleRequests;
 use WPSPCORE\App\Support\SharedState;
+use WPSPCORE\App\Traits\MiddlewareHeadersTrait;
 
 /**
  * RouteTrait — bản CORE.
@@ -88,6 +92,8 @@ use WPSPCORE\App\Support\SharedState;
  *    TỪNG request object (attributes / WeakMap), không theo spl_object_id.
  */
 trait RouteTrait {
+
+	use MiddlewareHeadersTrait;
 
 	/**
 	 * Đang chạy request REST nội bộ: bị từ chối thì ném lỗi thay vì gửi response rồi exit (xem Apis::runRestRequest()).
@@ -178,6 +184,9 @@ trait RouteTrait {
 	 * - Response 3xx mà KHÔNG gọi $next     : FAIL (middleware đang chặn + redirect, vd: redirect login)
 	 * - Response còn lại / null             : PASS
 	 *
+	 * Header và cookie đặt trên response của $next($request) được chuyển sang kết quả thật của route (xem MiddlewareHeadersTrait).
+	 * Action chạy sau khi mọi middleware đã chạy xong, nên nội dung và mã trạng thái đặt trên response đó không có tác dụng.
+	 *
 	 * Khi FAIL vì một Response, response đó được ghi nhớ:
 	 * nơi gọi dùng sendBlockedMiddlewareResponse() để gửi redirect / lỗi đi.
 	 *
@@ -231,6 +240,7 @@ trait RouteTrait {
 		// của lần đánh giá trước (không để lý do cũ lọt sang route / lần kiểm tra khác).
 		$this->forgetBlockedMiddlewareResponse($request);
 		$this->requestStash($request, $this->authorizationMessageKey(), null);
+		$this->requestStash($request, $this->middlewareHeadersKey('passed'), null);
 
 		// Không có middleware → pass
 		if (empty($middlewares)) {
@@ -257,6 +267,11 @@ trait RouteTrait {
 		}
 
 		$this->forgetBlockedMiddlewareResponse($request);
+
+		// Chưa gửi: route này có thể không phải trang đang mở, vd: các menu quản trị khác.
+		if (($args['route'] ?? null) instanceof RouteData) {
+			$this->requestStash($request, $this->middlewareHeadersKey($args['route']), $this->requestStash($request, $this->middlewareHeadersKey('passed')));
+		}
 
 		return true;
 	}
@@ -338,6 +353,8 @@ trait RouteTrait {
 			// nhánh thua không phải lý do route bị chặn → khôi phục trạng thái trước block.
 			$before        = $this->getBlockedMiddlewareResponse($request);
 			$beforeMessage = $this->requestStash($request, $this->authorizationMessageKey());
+			$headersKey    = $this->middlewareHeadersKey('passed');
+			$beforeHeaders = $this->requestStash($request, $headersKey);
 
 			foreach ($children as $child) {
 				if ($this->evaluateMiddlewareNode($child, $args, $request)) {
@@ -345,6 +362,9 @@ trait RouteTrait {
 					$this->requestStash($request, $this->authorizationMessageKey(), $beforeMessage);
 					return true;
 				}
+
+				// Nhánh thua có thể gồm vài middleware đã cho qua → bỏ header của chúng.
+				$this->requestStash($request, $headersKey, $beforeHeaders);
 			}
 			return false;
 		}
@@ -479,10 +499,9 @@ trait RouteTrait {
 		}
 
 		// Theo dõi middleware có gọi $next hay không → phân biệt "cho qua" và "chặn + redirect".
-		$nextCalled = false;
-		$next       = function() use (&$nextCalled) {
-			$nextCalled = true;
-			return $this->makeNextResponse();
+		$nextResponse = null;
+		$next         = function() use (&$nextResponse) {
+			return $nextResponse ??= $this->makeNextResponse();
 		};
 
 		try {
@@ -523,10 +542,13 @@ trait RouteTrait {
 			return false;
 		}
 
-		$passed = $this->isPassedResult($res, $nextCalled);
+		$passed = $this->isPassedResult($res, $nextResponse !== null);
 
 		if (!$passed) {
 			$this->rememberBlockedMiddlewareResponse($request, $res);
+		}
+		elseif ($nextResponse !== null && is_object($res)) {
+			$this->rememberMiddlewareHeaders($request, $res, $nextResponse);
 		}
 
 		return $passed;
@@ -1128,6 +1150,9 @@ trait RouteTrait {
 		if ($this->isRedirectToCurrentUrl($response, $request)) {
 			return false;
 		}
+
+		// Middleware của controller chặn sau khi header của middleware ở route đã được gửi.
+		$this->dropMiddlewareCacheHeaders();
 
 		if (
 			function_exists('apply_filters')
@@ -2198,7 +2223,10 @@ trait RouteTrait {
 				return $served;
 			}
 
-			$send();
+			// 304: trình duyệt đã có nội dung.
+			if ($rest->get_status() !== 304) {
+				$send();
+			}
 			return true;
 		}, 10, 2);
 
@@ -2250,9 +2278,34 @@ trait RouteTrait {
 	protected function invokeResolved($callback, array $callParams) {
 		$this->bindContainerContext();
 
-		$this->authorizeControllerAction($callback, $callParams);
+		$route = $this->routeOfAction($callback, $callParams);
 
-		return $this->runAction(fn() => $this->callWithContainer($callback, $this->paramsForContainerCall($callback, $callParams)));
+		$this->sendMiddlewareHeaders($route);
+		$this->authorizeControllerAction($callback, $callParams);
+		$this->sendMiddlewareHeaders($route); // Middleware của controller.
+
+		return $this->runAction(function() use ($callback, $callParams, $route) {
+			$params = $this->paramsForContainerCall($callback, $callParams);
+
+			return $this->precognitionResponse($route, $callback, $params) ?? $this->callWithContainer($callback, $params);
+		});
+	}
+
+	/**
+	 * Route mà $callback chính là action của nó, null = callback khác (method vòng đời của page class, hook...).
+	 */
+	protected function routeOfAction($callback, array $callParams): ?RouteData {
+		$route = $callParams['route'] ?? null;
+
+		if (!$route instanceof RouteData) {
+			return null;
+		}
+
+		$isAction = $callback instanceof \Closure
+			? $callback === $route->callback
+			: is_array($callback) && is_array($route->callback) && isset($callback[1]) && $callback[1] === ($route->callback[1] ?? null);
+
+		return $isAction ? $route : null;
 	}
 
 	/**
@@ -2291,6 +2344,7 @@ trait RouteTrait {
 		}
 		catch (HttpResponseException $e) {
 			// abort($response), throw new HttpResponseException($response).
+			$this->mergeMiddlewareHeaders($e->getResponse());
 			$this->sendResponseAndExit($e->getResponse());
 		}
 		catch (HttpExceptionInterface $e) {
@@ -2309,6 +2363,8 @@ trait RouteTrait {
 			if ($renderable !== null) {
 				$this->renderByPluginHandler($renderable);
 			}
+
+			$this->dropMiddlewareCacheHeaders();
 
 			// Lỗi ném ra ngoài chỉ tới log PHP (tắt debug) hoặc trang lỗi (bật debug) → báo cho Laravel tại đây.
 			$this->reportToLaravel($e);
@@ -2416,11 +2472,15 @@ trait RouteTrait {
 
 		$method ??= (is_array($route->callback) && is_string($route->callback[1] ?? null)) ? $route->callback[1] : null;
 
+		// Khi action chạy thì WordPress đã in khung wp-admin, không gửi header được nữa.
+		$this->sendMiddlewareHeaders($route);
+
 		if ($method === null) {
 			return;
 		}
 
 		$this->authorizeControllerAction([$instance, $method], ['route' => $route, 'early' => true]);
+		$this->sendMiddlewareHeaders($route);
 	}
 
 	/**
@@ -2584,10 +2644,43 @@ trait RouteTrait {
 	 */
 
 	/**
-	 * Response mặc định mà $next trả về cho middleware.
+	 * Response tạm mà $next trả về cho middleware.
+	 *
+	 * Nội dung mỗi lần một khác: middleware tự tính ETag từ nội dung này thì trình duyệt không nhầm là trang chưa thay đổi.
 	 */
 	protected function makeNextResponse() {
-		return new Response('OK', 200);
+		return new LaravelResponse('OK ' . bin2hex(random_bytes(8)), 200);
+	}
+
+	/**
+	 * Trình duyệt đã có đúng nội dung này (If-None-Match, If-Modified-Since) hay chưa.
+	 */
+	protected function isNotModified(array $headers): bool {
+		return (new Response('', 200, $headers))->isNotModified($this->request);
+	}
+
+	/**
+	 * Request Precognition trên route có middleware "precognitive": chỉ validate, không chạy action, như Laravel.
+	 *
+	 * Tạo các tham số của action là đủ: FormRequest tự validate lúc được tạo và ném ValidationException nếu dữ liệu sai.
+	 * null = request bình thường.
+	 */
+	protected function precognitionResponse(?RouteData $route, $callback, array $params): ?Response {
+		if ($route === null || !$this->requestStash($this->resolveCurrentRequest(), $this->precognitionKey($route))) {
+			return null;
+		}
+
+		(new class extends BoundMethod {
+			public static function resolve($container, $callback, array $params): void {
+				static::getMethodDependencies($container, $callback, $params);
+			}
+		})::resolve($this->currentApp(), $callback, $params);
+
+		return new Response('', 204, ['Precognition-Success' => 'true']);
+	}
+
+	protected function precognitionKey(RouteData $route): string {
+		return '_' . $this->hookPrefix() . '_precognition.' . spl_object_id($route);
 	}
 
 	/**
@@ -2936,11 +3029,14 @@ trait RouteTrait {
 		}
 
 		if ($result instanceof \WP_HTTP_Response) {
+			$this->mergeMiddlewareHeaders($result);
 			$this->sendHttpResponse($result);
 			exit;
 		}
 
 		$response = $this->runAction(fn() => Router::toResponse($this->request, $result));
+
+		$this->mergeMiddlewareHeaders($response);
 
 		// Không giữ tệp trong bộ đệm: tệp lớn sẽ hết bộ nhớ.
 		if ($response instanceof BinaryFileResponse || $response instanceof StreamedResponse) {
@@ -2975,7 +3071,7 @@ trait RouteTrait {
 		}
 
 		if (!$result instanceof Response) {
-			return $result;
+			return $this->mergeMiddlewareHeadersIntoData($result);
 		}
 
 		$result->prepare($this->request);
@@ -2997,6 +3093,8 @@ trait RouteTrait {
 		}
 
 		$rest = new \WP_REST_Response($isJson ? $result->getData() : null, $result->getStatusCode(), $headers);
+
+		$this->mergeMiddlewareHeaders($rest, (string)$result->getContent());
 
 		if ($isJson) {
 			return $rest;
@@ -3071,6 +3169,8 @@ trait RouteTrait {
 		if ($handler === null) {
 			throw $e;
 		}
+
+		$this->dropMiddlewareCacheHeaders();
 
 		if ($report) {
 			// Lỗi 4xx là kết quả bình thường của route (sai dữ liệu, thiếu quyền...), không phải sự cố.
@@ -3250,6 +3350,10 @@ trait RouteTrait {
 	 */
 	protected function callMiddleware(array $callback, $request, \Closure $next, array $args, array $params) {
 		$takesArgs = $this->middlewareTakesArgs(...$callback);
+
+		if ($callback[0] instanceof HandlePrecognitiveRequests && ($args['route'] ?? null) instanceof RouteData) {
+			$this->requestStash($request, $this->precognitionKey($args['route']), $request->isAttemptingPrecognition());
+		}
 
 		if (!$takesArgs && ($params || $this->middlewareIsPositional(...$callback))) {
 			return $callback($request, $next, ...$params);

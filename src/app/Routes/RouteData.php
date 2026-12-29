@@ -4,6 +4,9 @@ namespace WPSPCORE\App\Routes;
 
 class RouteData {
 
+	/** Loại route ứng với một request HTTP: khai báo bằng get(), post()... và trả về cả trang. */
+	public const HTTP_TYPES = ['AdminPages', 'Ajaxs', 'Apis', 'FrontPages', 'RewriteFrontPages'];
+
 	public $type          = null;		// Loại route.
 	public $route         = null;		// Class của Route trong WPSP: \WPSP\App\Instances\Routes\Apis
 	public $parentRoute   = null;		// Class cha của Route trong WPSPCORE: \WPSPCORE\Routes\Apis\Apis
@@ -33,6 +36,14 @@ class RouteData {
 	 * thì nameStack = ['admin.', 'user.']
 	 */
 	protected $nameStack = [];
+
+	/**
+	 * Các route còn lại cùng tạo bởi một lần gọi Route::match() / Route::any(), mỗi route một phương thức HTTP.\
+	 * name(), middleware(), can()... gọi trên route này áp dụng cho tất cả.
+	 *
+	 * @var RouteData[]
+	 */
+	protected $siblings = [];
 
 	/**
 	 * Khởi tạo route data
@@ -108,6 +119,10 @@ class RouteData {
 	 * Thì name = "admin.index"
 	 */
 	public function name($name): RouteData {
+		foreach ($this->siblings as $sibling) {
+			$sibling->name($name);
+		}
+
 		// Ghép toàn bộ prefix name từ stack.
 		$prefix = implode('', $this->nameStack ?? []);
 
@@ -129,6 +144,10 @@ class RouteData {
 	 * phương thức này bổ sung thêm middleware mức route.
 	 */
 	public function middleware(...$middlewares): RouteData {
+		foreach ($this->siblings as $sibling) {
+			$sibling->middleware(...$middlewares);
+		}
+
 		// Hỗ trợ cả:
 		// ->middleware(A::class, B::class)
 		// ->middleware([A::class, B::class])
@@ -199,6 +218,10 @@ class RouteData {
 	 * → namespace = 'wpsp'
 	 */
 	public function namespace($value): RouteData {
+		foreach ($this->siblings as $sibling) {
+			$sibling->namespace($value);
+		}
+
 		$this->namespace = $value;
 		return $this;
 	}
@@ -212,6 +235,10 @@ class RouteData {
 	 * → version = 'v1'
 	 */
 	public function version($value): RouteData {
+		foreach ($this->siblings as $sibling) {
+			$sibling->version($value);
+		}
+
 		$this->version = $value;
 		return $this;
 	}
@@ -228,6 +255,15 @@ class RouteData {
 	 */
 	public function setGroupNameStack($stack) {
 		$this->nameStack = $stack;
+	}
+
+	/**
+	 * Xem $siblings.
+	 *
+	 * @param RouteData[] $siblings
+	 */
+	public function setSiblings(array $siblings): void {
+		$this->siblings = $siblings;
 	}
 
 	/**
@@ -472,38 +508,64 @@ class RouteData {
 	public function gatherMiddleware() {
 		$lines = [];
 
-		if (empty($this->middlewares)) {
-			return $lines;
-		}
+		// Mỗi phần tử là một nhóm: middleware của Route::middleware()->group(), của từng lần gọi ->middleware(), ->can().
+		foreach ((array)$this->middlewares as $blocks) {
+			if ($this->isMiddlewareLeaf($blocks)) {
+				$blocks = [$blocks];
+			}
 
-		$blocks = $this->middlewares[0] ?? [];
+			// Xác định $blocks là 1 block đơn hay danh sách nhiều block.
+			// Block đơn: có key 'relation', HOẶC phần tử [0] là 1 leaf (Closure, [class, method]).
+			$isSingleBlock = array_key_exists('relation', $blocks) || $this->isMiddlewareLeaf($blocks[0] ?? null);
 
-		// Xác định $blocks là 1 block đơn hay danh sách nhiều block.
-		// Block đơn: có key 'relation', HOẶC phần tử [0] là 1 leaf ([class, method]).
-		$isSingleBlock = array_key_exists('relation', $blocks)
-			|| (isset($blocks[0][0]) && is_string($blocks[0][0]));
-
-		if ($isSingleBlock) {
-			$this->flattenMiddlewareBlock($blocks, $lines);
-		}
-		else {
-			$lines[] = 'AND';
-			foreach ($blocks as $block) {
-				$this->flattenMiddlewareBlock($block, $lines);
+			if ($isSingleBlock) {
+				$this->flattenMiddlewareBlock($blocks, $lines);
+			}
+			else {
+				$lines[] = 'AND';
+				foreach ($blocks as $block) {
+					$this->flattenMiddlewareBlock($this->isMiddlewareLeaf($block) ? [$block] : (array)$block, $lines);
+				}
 			}
 		}
 
 		return $lines;
 	}
 
+	/**
+	 * Một middleware, không phải nhóm middleware: Closure, 'tên', [class, method].
+	 */
+	private function isMiddlewareLeaf($middleware): bool {
+		return !is_array($middleware)
+			|| (is_string($middleware[0] ?? null) && !array_key_exists('relation', $middleware));
+	}
+
+	/**
+	 * Tên để hiển thị của một middleware, hoặc "(OR: a, b)" với nhóm lồng bên trong.
+	 */
+	private function middlewareLabel($middleware): string {
+		if ($middleware instanceof \Closure) {
+			return 'Closure';
+		}
+
+		if ($this->isMiddlewareLeaf($middleware)) {
+			$name = is_array($middleware) ? $middleware[0] : $middleware;
+			return is_string($name) ? $name : get_debug_type($name);
+		}
+
+		$relation = strtoupper($middleware['relation'] ?? 'AND');
+		unset($middleware['relation']);
+
+		return '(' . $relation . ': ' . implode(', ', array_map([$this, 'middlewareLabel'], $middleware)) . ')';
+	}
+
 	public function flattenMiddlewareBlock(array $block, array &$lines): void {
 		$relation = strtoupper($block['relation'] ?? 'AND');
 		unset($block['relation']);
 
-		$items = [];
-		foreach ($block as $leaf) {
-			$items[] = $leaf[0];
-		}
+		// Middleware để trống, vd: ->middleware($condition ? A::class : null).
+		$block = array_filter($block);
+		$items = array_values(array_map([$this, 'middlewareLabel'], $block));
 
 		$count = count($items);
 		foreach ($items as $i => $name) {

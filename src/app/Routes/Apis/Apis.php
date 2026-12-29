@@ -206,9 +206,11 @@ class Apis extends BaseRoute {
 	 * không gửi response rồi dừng cả trang đang mở. Lỗi khác vẫn ném ra như callback thường của WordPress.
 	 */
 	protected function runRestRequest(\WP_REST_Request $wpRestRequest, \Closure $action) {
-		$previous = $this->runningInternalRestRequest;
+		$previous        = $this->runningInternalRestRequest;
+		$previousHeaders = $this->activeMiddlewareHeaders();
 
 		$this->runningInternalRestRequest = $this->isInternalRestRequest($wpRestRequest);
+		$this->activeMiddlewareHeaders([]); // Header của route bên ngoài không thuộc về kết quả của request này.
 
 		try {
 			return $action();
@@ -222,6 +224,7 @@ class Apis extends BaseRoute {
 		}
 		finally {
 			$this->runningInternalRestRequest = $previous;
+			$this->activeMiddlewareHeaders($previousHeaders);
 		}
 	}
 

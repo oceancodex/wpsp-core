@@ -17,10 +17,21 @@ use WPSPCORE\BaseInstances;
  * @method static $this version(string $version)
  * @method static $this middleware(array|string ...$middlewares)
  * @method static $this can(\UnitEnum|string $ability, array|string $models = [])
+ *
+ * AdminPages, Ajaxs, Apis, FrontPages, RewriteFrontPages:
+ *
+ * @method static RouteData match(array|string $methods, string $path, callable|array $callback, array $args = [])
+ * @method static RouteData any(string $path, callable|array $callback, array $args = [])
  */
 abstract class BaseRoute extends BaseInstances {
 
 	use HookRunnerTrait;
+
+	/** Phương thức HTTP dùng được trong Route::match(). Route::any() là tất cả, GET đã gồm HEAD. */
+	protected const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
+
+	/** Phương thức dùng được ở mọi loại route, xem HookRunnerTrait. */
+	protected const HOOK_METHODS = ['action', 'filter', 'remove_action', 'remove_filter'];
 
 	/**
 	 * Namespace và Version mặc định cho tất cả các route (ví dụ: WPSP, v1).\
@@ -74,7 +85,8 @@ abstract class BaseRoute extends BaseInstances {
 	 * Xử lý tất cả method động.
 	 */
 	public function __call($method, $arguments) {
-		$method = strtolower($method);
+		$calledMethod = $method;
+		$method       = strtolower($method);
 
 		/**
 		 * 1) Nếu gọi prefix(), name(), middleware()
@@ -165,6 +177,25 @@ abstract class BaseRoute extends BaseInstances {
 		 * 3) Xử lý HTTP verbs (get/post/put/patch/delete/options)
 		 * Đây là lúc route thực sự được tạo.
 		 */
+		if (in_array($this->routeType(), RouteData::HTTP_TYPES, true)) {
+			if ($method === 'any') {
+				return $this->buildRoutes(array_diff(static::HTTP_METHODS, ['head']), $arguments);
+			}
+
+			if ($method === 'match') {
+				$methods = array_map('strtolower', (array)array_shift($arguments));
+				$unknown = array_diff($methods, static::HTTP_METHODS);
+
+				return $methods && !$unknown
+					? $this->buildRoutes($methods, $arguments)
+					: $this->ignoreRoute($calledMethod, sprintf('Unknown HTTP method [%s].', implode(', ', $unknown)));
+			}
+
+			if (!in_array($method, [...static::HTTP_METHODS, ...static::HOOK_METHODS], true)) {
+				return $this->ignoreRoute($calledMethod, 'This method does not exist.');
+			}
+		}
+
 		return $this->buildRoute($method, $arguments);
 	}
 
@@ -265,6 +296,64 @@ abstract class BaseRoute extends BaseInstances {
 	}
 
 	/**
+	 * Tên loại route: tên của class "as Route" trong "Widen", vd: 'Apis'.
+	 */
+	protected function routeType(): string {
+		return basename(str_replace('\\', '/', static::class));
+	}
+
+	/**
+	 * Route::match(), Route::any(): tạo mỗi phương thức HTTP một route. Trả về một route đại diện cho tất cả, xem RouteData::$siblings.
+	 */
+	protected function buildRoutes(array $methods, array $arguments): RouteData {
+		$pending = $this->pending;
+		$routes  = [];
+
+		foreach (array_unique($methods) as $method) {
+			// buildRoute() xoá $pending sau mỗi route.
+			$this->pending = $pending;
+			$routes[]      = $this->buildRoute($method, $arguments);
+		}
+
+		$route = array_shift($routes);
+		$route->setSiblings($routes);
+
+		return $route;
+	}
+
+	/**
+	 * Khai báo sai, vd: Route::gett(), Route::apiResource() → báo lỗi và chỉ bỏ qua route đó, website và các route khác vẫn chạy.
+	 *
+	 * @return object Nhận mọi lời gọi nối tiếp (->name(), ->middleware(), ->group()...) mà không làm gì.
+	 */
+	protected function ignoreRoute(string $method, string $reason): object {
+		$this->pending = [];
+
+		$caller = '';
+		foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+			if (isset($frame['file']) && $frame['file'] !== __FILE__) {
+				$caller = ' (' . $frame['file'] . ':' . $frame['line'] . ')';
+				break;
+			}
+		}
+
+		$message = $this->routeType() . ' route ignored. ' . $reason . ' Supported: ' . implode(', ', [...static::HTTP_METHODS, 'match', 'any', ...static::HOOK_METHODS]) . '.' . $caller;
+
+		_doing_it_wrong('Route::' . $method, esc_html($message), '');
+
+		// _doing_it_wrong() không ghi gì khi tắt WP_DEBUG.
+		if (!WP_DEBUG) {
+			error_log('Route::' . $method . '(): ' . $message);
+		}
+
+		return new class {
+			public function __call($method, $arguments) {
+				return $this;
+			}
+		};
+	}
+
+	/**
 	 * Tạo đối tượng RouteData và lưu vào RouteManager.
 	 */
 	public function buildRoute($method, $arguments): RouteData {
@@ -277,7 +366,7 @@ abstract class BaseRoute extends BaseInstances {
 		 * Sau đó khai báo $type là tên của class đó.
 		 */
 		$routeClass = get_class($this);
-		$type       = basename(str_replace('\\', '/', $routeClass));
+		$type       = $this->routeType();
 
 		/**
 		 * Lấy attributes của tất cả group đang active.\
