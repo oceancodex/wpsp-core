@@ -1721,7 +1721,7 @@ trait RouteTrait {
 		];
 
 		/*
-		 * ----- Route KHÔNG khớp: primitive = null, class để container inject -----
+		 * ----- Route KHÔNG khớp: primitive = giá trị mặc định hoặc null, class để container inject -----
 		 */
 		if (!$passed) {
 			$callParams = [];
@@ -1744,8 +1744,13 @@ trait RouteTrait {
 					continue;
 				}
 
-				// Primitive → NULL
-				$callParams[$name] = null;
+				// ...$params: không có gì để nhận.
+				if ($param->isVariadic()) {
+					continue;
+				}
+
+				// Primitive → giá trị mặc định, không có thì NULL.
+				$callParams[$name] = $param->isDefaultValueAvailable() ? $param->getDefaultValue() : null;
 			}
 
 			// Thứ tự ghi đè: params < meta < args. Phần dư hook args (variadic) nối vào cuối.

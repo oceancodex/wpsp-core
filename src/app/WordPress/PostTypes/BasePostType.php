@@ -92,6 +92,11 @@ abstract class BasePostType extends BaseInstances {
 	public $_builtin                        = false;	// FOR INTERNAL USE ONLY!
 	public $_edit_link                      = null;     // FOR INTERNAL USE ONLY! Warning: This attribute may affect post editing.
 
+	/** Kết quả của lần chép trước, xem prepareArguments(). */
+	private $preparedArgs       = null;
+	private $preparedLabels     = [];
+	private $preparedProperties = [];
+
 	public $callback_function 				= null;
 
 	/*
@@ -153,8 +158,30 @@ abstract class BasePostType extends BaseInstances {
 	 *
 	 */
 
+	/**
+	 * Chép các thuộc tính của class vào $this->args. Chạy hai lần: trước và sau customProperties().
+	 */
 	private function prepareArguments() {
-		foreach ($this->toArray() as $key => $value) {
+		// $this->args = ['public' => false]: chỉ gồm những gì cần đổi, chép vào $args ban đầu.
+		if (is_array($this->args)) {
+			$given      = $this->args;
+			$this->args = $this->preparedArgs;
+			foreach ($given as $key => $value) {
+				$this->args->{$key} = $value;
+			}
+		}
+
+		// $this->args->labels = ['name' => '...']: các label khác giữ như đã khai báo ở class.
+		$this->args->labels = (array)$this->args->labels + $this->preparedLabels;
+
+		$properties = array_diff_key($this->toArray(), ['args' => 1, 'preparedArgs' => 1, 'preparedLabels' => 1, 'preparedProperties' => 1]);
+
+		foreach ($properties as $key => $value) {
+			// Lần chạy sau customProperties() chỉ chép thuộc tính vừa đổi, để giữ những gì đã gán thẳng vào $this->args.
+			if (array_key_exists($key, $this->preparedProperties) && $this->preparedProperties[$key] === $value) {
+				continue;
+			}
+
 			if (property_exists($this->args, $key)) {
 				$this->args->{$key} = $value;
 			}
@@ -162,6 +189,10 @@ abstract class BasePostType extends BaseInstances {
 				$this->args->labels[$key] = $value;
 			}
 		}
+
+		$this->preparedArgs       = $this->args;
+		$this->preparedLabels     = $this->args->labels;
+		$this->preparedProperties = $properties;
 	}
 
 }
