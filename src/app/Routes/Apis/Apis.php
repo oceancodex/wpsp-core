@@ -107,10 +107,12 @@ class Apis extends BaseRoute {
 			[
 				'methods'  => strtoupper($method),
 				'callback' => function(\WP_REST_Request $wpRestRequest) use ($callback, $path, $pathRegex, $fullPath, $fullPathRegex, $requestPath, $route) {
-					$this->setRouteResolver();
+					return $this->runRestRequest($wpRestRequest, function() use ($wpRestRequest, $callback, $path, $fullPath, $requestPath, $route) {
+						$this->setRouteResolver();
 
-					$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['wpRestRequest' => $wpRestRequest, 'route' => $route]);
-					return $this->restResult($this->resolveAndCall($callback, $callParams));
+						$callParams = $this->getCallParams($path, $fullPath, $requestPath, is_array($callback) ? $callback[0] : $callback, is_array($callback) ? $callback[1] : null, ['wpRestRequest' => $wpRestRequest, 'route' => $route]);
+						return $this->restResult($this->resolveAndCall($callback, $callParams));
+					});
 				},
 				'args' => [
 //				    'id' => [
@@ -140,14 +142,14 @@ class Apis extends BaseRoute {
 					$cached = $results[$wpRestRequest] ?? [];
 
 					if (!isset($cached[$userId])) {
-						$cached[$userId] = $this->isPassedMiddleware(
+						$cached[$userId] = $this->runRestRequest($wpRestRequest, fn() => $this->isPassedMiddleware(
 							$middlewares,
 							$this->request,
 							[
 								'wpRestRequest' => $wpRestRequest,
 								'route'         => $route,
 							]
-						);
+						));
 
 						// Policy từ chối kèm lý do (Response::deny('...')) → 403 kèm lý do đó.
 						if (!$cached[$userId]) {
@@ -158,20 +160,7 @@ class Apis extends BaseRoute {
 						// → REST trả đúng status + message, thay vì 401 / 403 mặc định.
 						$blocked = $cached[$userId] ? null : $this->getBlockedMiddlewareResponse($this->request);
 						if ($blocked instanceof \Throwable) {
-							$status  = $this->getResponseStatusCode($blocked);
-							$message = $blocked->getMessage();
-							$data    = ['status' => $status];
-
-							// Lỗi 5xx khác abort() có thể chứa câu SQL, đường dẫn... → chỉ hiện nguyên nhân khi bật debug.
-							if ($status >= 500 && !$blocked instanceof HttpExceptionInterface && !$this->funcs->_config('app.debug')) {
-								$message = 'Internal Server Error.';
-							}
-
-							if ($blocked instanceof ValidationException) {
-								$data['errors'] = $blocked->errors();
-							}
-
-							$cached[$userId] = new \WP_Error('rest_http_' . $status, $message ?: get_status_header_desc($status), $data);
+							$cached[$userId] = $this->throwableError($blocked);
 						}
 						elseif ($blocked !== null) {
 							$cached[$userId] = $this->blockedResponseError($blocked);
@@ -208,6 +197,55 @@ class Apis extends BaseRoute {
 		$requestMethod = $wpRestRequest->get_method();
 
 		return $method === $requestMethod || ($method === 'GET' && $requestMethod === 'HEAD');
+	}
+
+	/**
+	 * Chạy một phần việc của request REST.
+	 *
+	 * Request nội bộ (rest_do_request(), "_embed") bị từ chối hoặc không tìm thấy dữ liệu → trả WP_Error cho nơi gọi,
+	 * không gửi response rồi dừng cả trang đang mở. Lỗi khác vẫn ném ra như callback thường của WordPress.
+	 */
+	protected function runRestRequest(\WP_REST_Request $wpRestRequest, \Closure $action) {
+		$previous = $this->runningInternalRestRequest;
+
+		$this->runningInternalRestRequest = $this->isInternalRestRequest($wpRestRequest);
+
+		try {
+			return $action();
+		}
+		catch (\Throwable $e) {
+			if (!$this->runningInternalRestRequest || $this->getResponseStatusCode($e) === null) {
+				throw $e;
+			}
+
+			return $this->throwableError($e);
+		}
+		finally {
+			$this->runningInternalRestRequest = $previous;
+		}
+	}
+
+	/**
+	 * Exception của middleware / action → WP_Error cùng mã lỗi.
+	 */
+	protected function throwableError(\Throwable $e): \WP_Error {
+		$status  = $this->getResponseStatusCode($e);
+		$message = $e->getMessage();
+		$data    = ['status' => $status];
+
+		// Lỗi 5xx khác abort() có thể chứa câu SQL, đường dẫn... → chỉ hiện nguyên nhân khi bật debug.
+		if ($status >= 500 && !$e instanceof HttpExceptionInterface && !$this->funcs->_config('app.debug')) {
+			$message = 'Internal Server Error.';
+		}
+
+		// InvalidDataException của plugin giữ lỗi validate gốc ở getPrevious().
+		$invalid = $e instanceof ValidationException ? $e : $e->getPrevious();
+
+		if ($invalid instanceof ValidationException) {
+			$data['errors'] = $invalid->errors();
+		}
+
+		return new \WP_Error('rest_http_' . $status, $message ?: get_status_header_desc($status), $data);
 	}
 
 	/**
