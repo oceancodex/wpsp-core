@@ -88,6 +88,12 @@ abstract class BaseRoute extends BaseInstances {
 		$calledMethod = $method;
 		$method       = strtolower($method);
 
+		// Route::can('update', 'post')->get(...) = Route::middleware('can:update,post')->get(...)
+		if ($method === 'can') {
+			$method    = 'middleware';
+			$arguments = [RouteData::canMiddleware(...$arguments)];
+		}
+
 		/**
 		 * 1) Nếu gọi prefix(), name(), middleware()
 		 * → chỉ lưu vào pending, chưa tạo route

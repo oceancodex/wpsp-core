@@ -197,6 +197,13 @@ class RouteData {
 	 * @param array|string                $models
 	 */
 	public function can($ability, $models = []): RouteData {
+		return $this->middleware(self::canMiddleware($ability, $models));
+	}
+
+	/**
+	 * can('update', 'post') → 'can:update,post'. Dùng chung cho Route::can(...)->get(...) và Route::get(...)->can(...).
+	 */
+	public static function canMiddleware($ability, $models = []): string {
 		if ($ability instanceof \BackedEnum) {
 			$ability = $ability->value;
 		}
@@ -206,7 +213,7 @@ class RouteData {
 
 		$models = is_array($models) ? $models : [$models];
 
-		return $this->middleware('can:' . $ability . (empty($models) ? '' : ',' . implode(',', $models)));
+		return 'can:' . $ability . (empty($models) ? '' : ',' . implode(',', $models));
 	}
 
 	/**
