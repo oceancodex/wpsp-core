@@ -343,6 +343,7 @@ class UsersPage {
 ```
 
 - Model được tìm bằng `findOrFail`. Không tìm thấy thì chạy action `{prefix}_model_not_found` rồi dừng với mã 404: trang lỗi (message đã escape), hoặc JSON nếu client muốn JSON. Lỗi khác khi truy vấn (vd: thiếu bảng) không chạy action này: ghi log rồi dừng với mã 500, message chỉ hiện khi `WP_DEBUG`.
+- Middleware của trang quản trị, shortcode, widget, post type... chạy trên mọi trang. Không tìm thấy model của một route không phải trang đang mở thì chỉ route đó bị chặn (vd: không hiện trong menu), không gửi trang 404 và không chạy action này.
 - Route REST được gọi từ trong PHP (`rest_do_request()`): không dừng trang đang mở và không chạy action này, nơi gọi nhận response lỗi 404.
 - Middleware và action dùng chung một instance model, nên chỉ có 1 query.
 - Tên tham số route có thể là bất kỳ, miễn action khai báo kiểu Model cho đúng tên đó:

@@ -127,6 +127,37 @@ trait CommandsTrait {
 		}
 	}
 
+	/**
+	 * Tên WordPress đã dùng thì không được đăng ký lại:
+	 * - Loại có sẵn: "post" ghi đè bài viết, mọi bài cũ báo 404.
+	 * - Biến trên URL: có post type "author" thì "/author/ten" và "?author=1" được hiểu là một bài của loại đó.
+	 * - Địa chỉ REST: "categories" chiếm "/wp-json/wp/v2/categories" mà trình soạn thảo khối đang dùng.
+	 *
+	 * Không phân biệt hoa thường: WordPress đổi tên post type thành chữ thường, MySQL coi "Category" và "category" là một.
+	 */
+	public function ensureNotUsedByWordPress($string, $inputName = 'name') {
+		$used = [
+			// Post type và taxonomy có sẵn.
+			'attachment', 'category', 'custom_css', 'customize_changeset', 'link_category', 'nav_menu', 'nav_menu_item', 'oembed_cache',
+			'page', 'post', 'post_format', 'post_tag', 'revision', 'user_request', 'wp_block', 'wp_font_face', 'wp_font_family',
+			'wp_global_styles', 'wp_navigation', 'wp_pattern_category', 'wp_template', 'wp_template_part', 'wp_template_part_area', 'wp_theme',
+
+			// Biến trên URL.
+			'action', 'attachment_id', 'author', 'author_name', 'cat', 'category_name', 'cpage', 'day', 'embed', 'favicon', 'feed', 'hour',
+			'm', 'minute', 'monthnum', 'name', 'order', 'orderby', 'p', 'page_id', 'paged', 'pagename', 'post_type', 'preview', 'robots', 's',
+			'search', 'second', 'tag', 'taxonomy', 'tb', 'term', 'theme', 'w', 'withcomments', 'withoutcomments', 'year',
+
+			// Địa chỉ REST trong "wp/v2".
+			'block-types', 'blocks', 'categories', 'comments', 'font-collections', 'font-families', 'global-styles', 'icons', 'media',
+			'menu-items', 'menu-locations', 'menus', 'navigation', 'pages', 'plugins', 'posts', 'settings', 'sidebars', 'statuses', 'tags',
+			'taxonomies', 'themes', 'types', 'users', 'widget-types', 'widgets',
+		];
+
+		if (in_array(strtolower($string), $used, true)) {
+			$this->fail('The ' . $inputName . ': "' . $string . '" is already used by WordPress, using it again would break existing pages or the editor. Please choose another one.');
+		}
+	}
+
 	public function validatePath($path = null, $inputName = 'path') {
 		if (empty($path) || @preg_match('/[^A-Za-z0-9_\/-]/', $path)) {
 			$this->fail('The ' . $inputName . ': "' . $path . '" is invalid! Allow characters: A-Z, a-z, 0-9, _, - and /');

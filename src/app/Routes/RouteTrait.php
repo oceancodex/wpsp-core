@@ -856,6 +856,9 @@ trait RouteTrait {
 	 *
 	 * Route chưa chạy getCallParams() khi middleware được đánh giá, nên phải tự
 	 * so khớp fullPath với URL hiện tại (xem routeMatchSources()).
+	 *
+	 * Không tìm thấy model / case của enum: gửi trang lỗi 404 nếu route đang được truy cập, ngược lại chỉ chặn riêng route này
+	 * (xem isServingRoute()).
 	 */
 	protected function resolveMiddlewareParameter(string $name, $request, array $args) {
 		if (isset($args['parameters']) && is_array($args['parameters']) && array_key_exists($name, $args['parameters'])) {
@@ -877,7 +880,7 @@ trait RouteTrait {
 		}
 
 		if ($param !== null) {
-			[$isBound, $value] = $this->resolveBoundParam($param, $sources, false);
+			[$isBound, $value] = $this->resolveBoundParam($param, $sources, $this->isServingRoute($route, $request));
 			if ($isBound) {
 				return $value;
 			}
@@ -886,6 +889,23 @@ trait RouteTrait {
 		unset($sources['args']);
 
 		return $this->routeInput($sources, $name)[1];
+	}
+
+	/**
+	 * Route này có đang được truy cập không?
+	 *
+	 * Trang quản trị, shortcode, widget, post type... chạy middleware trên mọi trang để biết có được đăng ký hay không. Nếu một route
+	 * trong số đó dừng cả request thì Dashboard và các trang không liên quan cũng báo 404.
+	 */
+	protected function isServingRoute(RouteData $route, $request): bool {
+		// Các loại này chỉ chạy middleware sau khi URL đã khớp.
+		if (in_array($route->type, ['Apis', 'Ajaxs', 'FrontPages', 'RewriteFrontPages'], true)) {
+			return true;
+		}
+
+		// Cùng điều kiện với AdminPages::executeMethodGet().
+		return $route->type === 'AdminPages'
+			&& ($request->get('page') == $route->fullPath || $this->funcs->_matchRoutePath($route->fullPath, $request->getRequestUri()));
 	}
 
 	/**
@@ -2023,6 +2043,8 @@ trait RouteTrait {
 	/**
 	 * Param nhận dữ liệu của request rồi đổi thành enum hoặc model.
 	 *
+	 * Không tìm thấy: $abort = true → gửi trang lỗi rồi dừng; false → ném exception cùng mã lỗi để nơi gọi chỉ chặn route này.
+	 *
 	 * @return array{0: bool, 1: mixed} [là enum / model?, giá trị].
 	 */
 	protected function resolveBoundParam(\ReflectionParameter $param, array $sources, bool $abort = true): array {
@@ -2032,7 +2054,7 @@ trait RouteTrait {
 
 		$className = $this->getClassFromType($param->getType());
 
-		return $className ? $this->resolveModelParam($param, $className, $sources) : [false, null];
+		return $className ? $this->resolveModelParam($param, $className, $sources, $abort) : [false, null];
 	}
 
 	/**
@@ -2048,8 +2070,7 @@ trait RouteTrait {
 	 * Đổi dữ liệu của request thành case của enum, như Laravel.
 	 *
 	 * - Không có dữ liệu hoặc để trống ("?status="): giá trị mặc định của param, không có thì null.
-	 * - Không khớp case nào: 404. $abort = false: ném exception để middleware chặn riêng route này, vì middleware của nhiều route
-	 *   (menu, widget...) chạy trên mọi trang.
+	 * - Không khớp case nào: 404 ($abort: xem resolveBoundParam()).
 	 */
 	protected function resolveEnumParam(\ReflectionParameter $param, string $enum, $value, bool $abort = true) {
 		if ($value instanceof $enum) {
@@ -2070,16 +2091,23 @@ trait RouteTrait {
 		}
 
 		if ($case === null) {
-			$message = $this->funcs->_trans('Data not found.', [], true);
-
-			if (!$abort) {
-				throw $this->makeDenialException(404, $message);
-			}
-
-			$this->abortWithStatus($message, 404, '404 - Not Found');
+			$this->failDataNotFound($abort);
 		}
 
 		return $case;
+	}
+
+	/**
+	 * Không có dữ liệu cho param của route ($abort: xem resolveBoundParam()).
+	 */
+	protected function failDataNotFound(bool $abort = true): void {
+		$message = $this->funcs->_trans('Data not found.', [], true);
+
+		if (!$abort) {
+			throw $this->makeDenialException(404, $message);
+		}
+
+		$this->abortWithStatus($message, 404, '404 - Not Found');
 	}
 
 	/**
@@ -3087,14 +3115,14 @@ trait RouteTrait {
 	 *
 	 * @return array{0: bool, 1: mixed} [là model?, giá trị binding].
 	 */
-	protected function resolveModelParam(\ReflectionParameter $param, string $className, array $sources): array {
+	protected function resolveModelParam(\ReflectionParameter $param, string $className, array $sources, bool $abort = true): array {
 		if (is_subclass_of($className, OptionModel::class) || is_a($className, UserModel::class, true)) {
 			unset($sources['attributes']);
 			$id    = $this->routeInput($sources, $param->getName())[1];
 			$model = is_scalar($id) && $id !== '' ? $className::find($id) : null;
 
 			if (!$model && !$param->allowsNull()) {
-				$this->abortWithStatus($this->funcs->_trans('Data not found.', [], true), 404, '404 - Not Found');
+				$this->failDataNotFound($abort);
 			}
 
 			return [true, $model];
@@ -3104,7 +3132,7 @@ trait RouteTrait {
 			return [false, null];
 		}
 
-		return [true, $this->resolveModelBinding($className, $param, $sources)];
+		return [true, $this->resolveModelBinding($className, $param, $sources, $abort)];
 	}
 
 	/**
@@ -3763,19 +3791,21 @@ trait RouteTrait {
 	 *   Mặc định tìm theo khóa chính; model đổi cột bằng getRouteKeyName() / #[RouteKey('slug')] hoặc tự viết resolveRouteBinding().
 	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi dừng với mã 404.
 	 *   Lỗi khác khi truy vấn → ghi log rồi dừng với mã 500.
+	 *   $abort = false: chỉ ném exception (xem resolveBoundParam()).
 	 * - Không có ID, param có default: thử findOrFail(default),
 	 *   lỗi thì dùng chính default.
 	 * - Không có ID, không default: null.
 	 *
 	 * @return mixed Model instance, giá trị default, hoặc null.
 	 */
-	protected function resolveModelBinding(string $className, \ReflectionParameter $param, array $sources) {
+	protected function resolveModelBinding(string $className, \ReflectionParameter $param, array $sources, bool $abort = true) {
 		unset($sources['attributes']);
 		$modelId = $this->routeInput($sources, $param->getName())[1];
 
 		// Nếu có ID → binding. Nhớ theo request: 'can:' middleware và action dùng chung
 		// 1 lần query (middleware bind trước, getCallParams() bind lại ngay sau đó).
-		if (!empty($modelId)) {
+		// "0" cũng là một giá trị như Laravel: "/posts/0" → 404, không phải gọi action với null.
+		if (!empty($modelId) || is_numeric($modelId)) {
 			$request = $this->resolveCurrentRequest();
 			$memoKey = '_' . $this->hookPrefix() . '_model.' . $className . '#' . (is_scalar($modelId) ? $modelId : md5(serialize($modelId)));
 
@@ -3796,7 +3826,7 @@ trait RouteTrait {
 			}
 			catch (ModelNotFoundException $exception) {
 				// Nơi nghe action dưới đây thường gửi trang lỗi rồi exit.
-				if ($this->runningInternalRestRequest) {
+				if ($this->runningInternalRestRequest || !$abort) {
 					throw $exception;
 				}
 
@@ -3809,6 +3839,11 @@ trait RouteTrait {
 				// Lỗi khác (vd: QueryException) không phải "không tìm thấy", message có thể chứa câu SQL, tên máy chủ, tên database:
 				// không chạy "_model_not_found" vì nơi nghe action này in message ra trang, chỉ ghi log.
 				$this->reportException($exception);
+
+				if (!$abort) {
+					throw $this->makeDenialException(500, $this->safeErrorMessage($exception));
+				}
+
 				$this->abortWithStatus($this->safeErrorMessage($exception), 500, '500 - Internal Server Error');
 			}
 		}
