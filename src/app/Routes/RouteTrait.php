@@ -590,33 +590,14 @@ trait RouteTrait {
 			else {
 				$instance = $this->containerMake($mw['class']);
 
-				// terminate() chạy sau khi trang đã gửi xong, như Laravel.
-				$this->funcs->_getWPSP()?->rememberTerminable($instance, $request);
+				$this->rememberTerminableMiddleware($instance, $request);
 
 				$res = $this->callMiddleware([$instance, $mw['method']], $request, $next, $mw['args'], $mw['params']);
 			}
 		}
-		catch (HttpResponseException $e) {
-			$this->rememberBlockedMiddlewareResponse($request, $e->getResponse());
-			return false;
-		}
 		catch (\Throwable $e) {
-			$e      = ExceptionHandler::prepareException($e);
-			$status = $this->blockingExceptionStatus($e);
-
-			if ($status === null) {
-				$this->reportToLaravel($e);
-				throw $e;
-			}
-
-			// Trang lỗi có thể không bao giờ được gửi (xem dưới) → lỗi 5xx phải ghi log ngay.
-			if ($status >= 500 && !$e instanceof HttpExceptionInterface) {
-				$this->reportException($e);
-			}
-
-			// abort(), $this->authorize()... trong middleware = chặn route này. Không dừng request tại đây, vì middleware
-			// của nhiều route (menu, widget...) chạy trên mọi trang; trang lỗi chỉ gửi khi route được truy cập.
-			$this->rememberBlockedMiddlewareResponse($request, $e);
+			// abort(), $this->authorize()... trong middleware = chặn route này. Lỗi thật được ném lại.
+			$this->blockByException($e, $request);
 			return false;
 		}
 
@@ -2164,6 +2145,11 @@ trait RouteTrait {
 		// 2) Request
 		$request = $this->resolveRequestForType($className);
 		if ($request !== null) {
+			// Route khớp → FormRequest kiểm tra quyền và dữ liệu trước khi action chạy.
+			if ($sources !== null) {
+				$this->validateFormRequest($request);
+			}
+
 			if ($isConstruct) {
 				$this->assignConstructProperty($name, $request, $className);
 			}
@@ -2472,10 +2458,7 @@ trait RouteTrait {
 			|| $this->funcs->_pregMatch($route->fullPathRegex, $requestPath)
 		) {
 			$this->request->setRouteResolver(fn() => $route);
-
-			// Route::current(), Route::currentRouteName(), Route::is() đọc từ Router chứ không đọc từ request.
-			$router = $this->funcs->_getApplication('router');
-			(function() use ($route) { $this->current = $route; })->call($router);
+			$this->setRouterCurrentRoute($route);
 		}
 	}
 
@@ -2740,26 +2723,6 @@ trait RouteTrait {
 	}
 
 	/**
-	 * Action của request REST nội bộ: để exception tới Apis::runRestRequest(), không render rồi exit.
-	 */
-	protected function runInternalAction(\Closure $action) {
-		try {
-			return $action();
-		}
-		catch (HttpResponseException $e) {
-			// abort($response): như khi action trả về chính response đó.
-			return $e->getResponse();
-		}
-		catch (\Throwable $e) {
-			if (($this->getResponseStatusCode($e) ?? 500) >= 500) {
-				$this->reportToLaravel($e);
-			}
-
-			throw $e;
-		}
-	}
-
-	/**
 	 * Chạy code của action (hoặc của view mà action trả về) và gửi đúng trang lỗi cho các exception đã biết.
 	 */
 	protected function runAction(\Closure $action) {
@@ -2770,30 +2733,8 @@ trait RouteTrait {
 		try {
 			return $action();
 		}
-		catch (ValidationException $e) {
-			$this->renderByPluginHandler($e);
-		}
-		catch (HttpResponseException $e) {
-			// abort($response), throw new HttpResponseException($response).
-			$this->mergeMiddlewareHeaders($e->getResponse());
-			$this->sendResponseAndExit($e->getResponse());
-		}
-		catch (HttpExceptionInterface $e) {
-			$this->renderByPluginHandler($e);
-		}
-		catch (ModelNotFoundException $e) {
-			$this->renderByPluginHandler($e);
-		}
-		catch (AuthorizationException|AuthenticationException $e) {
-			$this->renderByPluginHandler($e);
-		}
 		catch (\Throwable $e) {
-			// Exception tự có trang lỗi riêng, vd: các class trong App\Exceptions của plugin.
-			$renderable = $this->renderableException($e);
-
-			if ($renderable !== null) {
-				$this->renderByPluginHandler($renderable);
-			}
+			$this->renderActionException($e);
 
 			$this->dropMiddlewareCacheHeaders();
 
@@ -3681,6 +3622,102 @@ trait RouteTrait {
 		$handler = $this->funcs->_getRootNamespace() . '\\App\\Widen\\Exceptions\\Handler';
 
 		return is_callable([$handler, 'instance']) ? $handler::instance() : null;
+	}
+
+	/**
+	 * terminate() của middleware chạy sau khi trang đã gửi xong, như Laravel.
+	 */
+	protected function rememberTerminableMiddleware(object $middleware, $request): void {
+		$this->funcs->_getWPSP()?->rememberTerminable($middleware, $request);
+	}
+
+	/**
+	 * Kiểm tra quyền và dữ liệu của FormRequest. Bản CORE: container của Laravel tự làm khi tạo FormRequest.
+	 */
+	protected function validateFormRequest($request): void {}
+
+	/**
+	 * Route::current(), Route::currentRouteName(), Route::is() đọc từ Router chứ không đọc từ request.
+	 */
+	protected function setRouterCurrentRoute(RouteData $route): void {
+		$router = $this->funcs->_getApplication('router');
+		(function() use ($route) { $this->current = $route; })->call($router);
+	}
+
+	/**
+	 * Action của request REST nội bộ: để exception tới Apis::runRestRequest(), không render rồi exit.
+	 */
+	protected function runInternalAction(\Closure $action) {
+		try {
+			return $action();
+		}
+		catch (HttpResponseException $e) {
+			// abort($response): như khi action trả về chính response đó.
+			return $e->getResponse();
+		}
+		catch (\Throwable $e) {
+			if (($this->getResponseStatusCode($e) ?? 500) >= 500) {
+				$this->reportToLaravel($e);
+			}
+
+			throw $e;
+		}
+	}
+
+	/**
+	 * Gửi trang lỗi của exception mà action ném ra rồi dừng. Trở về bình thường = không có trang lỗi riêng, nơi gọi ném lại.
+	 */
+	protected function renderActionException(\Throwable $e): void {
+		if ($e instanceof HttpResponseException) {
+			// abort($response), throw new HttpResponseException($response).
+			$this->mergeMiddlewareHeaders($e->getResponse());
+			$this->sendResponseAndExit($e->getResponse());
+		}
+
+		if (
+			$e instanceof ValidationException
+			|| $e instanceof HttpExceptionInterface
+			|| $e instanceof ModelNotFoundException
+			|| $e instanceof AuthorizationException
+			|| $e instanceof AuthenticationException
+		) {
+			$this->renderByPluginHandler($e);
+		}
+
+		// Exception tự có trang lỗi riêng, vd: các class trong App\Exceptions của plugin.
+		$renderable = $this->renderableException($e);
+
+		if ($renderable !== null) {
+			$this->renderByPluginHandler($renderable);
+		}
+	}
+
+	/**
+	 * Middleware ném exception: ghi nhớ làm lý do chặn route, hoặc ném lại nếu là lỗi thật.
+	 *
+	 * Không dừng request tại đây, vì middleware của nhiều route (menu, widget...) chạy trên mọi trang;
+	 * trang lỗi chỉ gửi khi route được truy cập.
+	 */
+	protected function blockByException(\Throwable $e, $request): void {
+		if ($e instanceof HttpResponseException) {
+			$this->rememberBlockedMiddlewareResponse($request, $e->getResponse());
+			return;
+		}
+
+		$e      = ExceptionHandler::prepareException($e);
+		$status = $this->blockingExceptionStatus($e);
+
+		if ($status === null) {
+			$this->reportToLaravel($e);
+			throw $e;
+		}
+
+		// Trang lỗi có thể không bao giờ được gửi → lỗi 5xx phải ghi log ngay.
+		if ($status >= 500 && !$e instanceof HttpExceptionInterface) {
+			$this->reportException($e);
+		}
+
+		$this->rememberBlockedMiddlewareResponse($request, $e);
 	}
 
 	/**
