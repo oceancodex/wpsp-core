@@ -90,10 +90,7 @@ class Filters extends BaseRoute {
 
 					$callParams = $this->getCallParams($path, $fullPath, $requestPath, $target, $method, ['route' => $route], $wpParams);
 
-					return $this->resolveAndCall(
-						$callback,
-						$callParams
-					);
+					return $this->invokeHook($callback, $callParams, $wpParams);
 				};
 
 				add_filter($fullPath, $hookCallback, $priority, $acceptedArgs);

@@ -1794,6 +1794,7 @@ trait RouteTrait {
 		$parameters  = $this->reflectCallable($callbackOrClass, $method)->getParameters();
 		$hookArgs    = $this->mapHookArgs($parameters, (array)$wpParams);
 		$calledClass = static::class;
+		$isHook      = $this->isHookRoute($args['route'] ?? null);
 
 		// Path đã là regex pattern (có thể chứa (?P<name>...)) → KHÔNG escape.
 		$forceRegex = $args['route']->args['force_regex'] ?? false;
@@ -1820,7 +1821,8 @@ trait RouteTrait {
 		elseif (
 			!empty($regexPath)
 			&& (
-				$this->matchedRouteUri($args['route'] ?? null, $fullPath, $regexPath, $requestPath, $matches) !== null
+				// Tên của hook không phải đường dẫn: "init" không khớp với URL "/initial".
+				(!$isHook && $this->matchedRouteUri($args['route'] ?? null, $fullPath, $regexPath, $requestPath, $matches) !== null)
 				|| $fullPath == $requestPath
 			)
 		) {
@@ -1940,7 +1942,7 @@ trait RouteTrait {
 
 			// Param kiểu class: Request / __wpspConstruct / model binding, còn lại để container DI.
 			if ($className = $this->getClassFromType($param->getType())) {
-				[$resolved, $value] = $this->resolveClassParam($param, $className, $method, $sources);
+				[$resolved, $value] = $this->resolveClassParam($param, $className, $method, $sources, $isHook);
 				if ($resolved) {
 					$callParams[$name] = $value;
 				}
@@ -2119,6 +2121,7 @@ trait RouteTrait {
 	 * 2) Request → request hiện tại (xem resolveRequestForType()).
 	 * 3) Eloquent Model → model binding, chỉ khi route khớp ($sources !== null)
 	 *    và chỉ ở bản có ORM (xem resolveModelParam()).
+	 *    Action / filter ($isHook) không có dữ liệu của request để tìm model → giá trị mặc định hoặc null, xem invokeHook().
 	 * 4) "__wpspConstruct" → tự khởi tạo class (xem injectConstructProperty()).
 	 *
 	 * Trong "__wpspConstruct", giá trị resolve được ở bước 1 / 2 / 3 cũng được gán
@@ -2128,7 +2131,7 @@ trait RouteTrait {
 	 *
 	 * @return array{0: bool, 1: mixed} [đã resolve?, giá trị]. Chưa resolve → container / manual DI tự inject.
 	 */
-	protected function resolveClassParam(\ReflectionParameter $param, string $className, $method, ?array $sources): array {
+	protected function resolveClassParam(\ReflectionParameter $param, string $className, $method, ?array $sources, bool $isHook = false): array {
 		$name        = $param->getName();
 		$isConstruct = $method === '__wpspConstruct';
 
@@ -2155,7 +2158,9 @@ trait RouteTrait {
 
 		// 3) Model binding
 		if ($sources !== null) {
-			[$isModel, $model] = $this->resolveModelParam($param, $className, $sources);
+			[$isModel, $model] = $isHook
+				? [$this->isBindableModel($className), $param->isDefaultValueAvailable() ? $param->getDefaultValue() : null]
+				: $this->resolveModelParam($param, $className, $sources);
 			if ($isModel) {
 				if ($isConstruct && is_object($model)) {
 					$this->assignConstructProperty($name, $model, $className);
@@ -2265,26 +2270,30 @@ trait RouteTrait {
 			throw new \LogicException($message, 0, $e);
 		}
 
-		$logged = false;
-		try {
-			$app = $this->currentApp();
-
-			if ($app && method_exists($app, 'bound') && method_exists($app, 'make') && $app->bound('log')) {
-				$app->make('log')->error($message, ['exception' => $e]);
-				$logged = true;
-			}
-		}
-		catch (\Throwable $logError) {
-		}
-
-		if (!$logged) {
-			error_log($message);
-		}
+		$this->logError($message, ['exception' => $e]);
 
 		// Hook cho plugin tự xử lý (Sentry, Query Monitor...).
 		if (function_exists('do_action')) {
 			do_action($this->hookPrefix() . '_injection_failed', $className, $name, $e, $this);
 		}
+	}
+
+	/**
+	 * Ghi log lỗi: logger 'log' của container nếu có, ngược lại error_log.
+	 */
+	protected function logError(string $message, array $context = []): void {
+		try {
+			$app = $this->currentApp();
+
+			if ($app && method_exists($app, 'bound') && method_exists($app, 'make') && $app->bound('log')) {
+				$app->make('log')->error($message, $context);
+				return;
+			}
+		}
+		catch (\Throwable $logError) {
+		}
+
+		error_log($message);
 	}
 
 	/*
@@ -2588,7 +2597,7 @@ trait RouteTrait {
 
 		if (!$call) {
 			return function(...$wpParams) use ($callback, $callParams) {
-				return $this->invokeResolved($callback, $this->withHookArgs($callback, (array)$callParams, $wpParams));
+				return $this->invokeHook($callback, $this->withHookArgs($callback, (array)$callParams, $wpParams), $wpParams);
 			};
 		}
 
@@ -2607,11 +2616,96 @@ trait RouteTrait {
 		$this->authorizeControllerAction($callback, $callParams);
 		$this->sendMiddlewareHeaders($route); // Middleware của controller.
 
+		if ($route?->isHttp() && ($param = $this->missingParam($callback, $callParams))) {
+			$this->abortMissingParam($param);
+		}
+
 		return $this->runAction(function() use ($callback, $callParams, $route) {
 			$params = $this->paramsForContainerCall($callback, $callParams);
 
 			return $this->precognitionResponse($route, $callback, $params) ?? $this->callWithContainer($callback, $params);
 		});
+	}
+
+	/**
+	 * Gọi action của Route::action() / Route::filter() với các đối số WordPress truyền vào hook.
+	 *
+	 * Action có param bắt buộc kiểu enum / model mà hook không truyền vào thì không thể chạy: bỏ qua riêng action này rồi ghi log.
+	 * Hook có thể chạy trên mọi trang, để TypeError hoặc gửi trang 404 thì các trang không liên quan cũng hỏng.
+	 * Bỏ qua filter = trả về nguyên giá trị đang lọc.
+	 */
+	protected function invokeHook($callback, array $callParams, array $wpParams) {
+		static $logged = [];
+
+		$route = $callParams['route'] ?? null;
+		$param = $this->isHookRoute($route) ? $this->missingParam($callback, $callParams, true) : null;
+
+		if ($param === null) {
+			return $this->invokeResolved($callback, $callParams);
+		}
+
+		$message = 'Skipped the "' . $route->fullPath . '" ' . $route->method . '. ' . $this->describeMissingParam($param);
+
+		// Một hook có thể chạy hàng trăm lần trên một trang.
+		if (!isset($logged[$message])) {
+			$logged[$message] = true;
+			$this->logError($message);
+		}
+
+		return $wpParams[0] ?? null;
+	}
+
+	/**
+	 * Route::action() / Route::filter(), khai báo ở tệp route nào cũng vậy.
+	 */
+	protected function isHookRoute($route): bool {
+		return $route instanceof RouteData && in_array($route->method, ['action', 'filter'], true);
+	}
+
+	/**
+	 * Param bắt buộc của $callback không có giá trị trong $callParams (null, chắc chắn TypeError khi gọi), hoặc null nếu đủ cả.
+	 *
+	 * Param không có mặt trong $callParams do container tạo nên không tính là thiếu.
+	 *
+	 * @param bool $boundOnly Chỉ xét param kiểu enum / model.
+	 */
+	protected function missingParam($callback, array $callParams, bool $boundOnly = false): ?\ReflectionParameter {
+		foreach ($this->reflectCallable($callback)->getParameters() as $param) {
+			$name = $param->getName();
+
+			if (
+				array_key_exists($name, $callParams) && $callParams[$name] === null
+				&& !$param->allowsNull()
+				&& (!$boundOnly || $this->getClassFromType($param->getType()))
+			) {
+				return $param;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * URL thiếu tham số bắt buộc của action, vd: "?page=orders" với show(Order $order) → 404, như khi không tìm thấy model.
+	 */
+	protected function abortMissingParam(\ReflectionParameter $param): void {
+		$message = $this->funcs->_trans('Data not found.', [], true);
+
+		// Thường gặp khi đang viết code: tên param khác với tên trong đường dẫn.
+		if (defined('WP_DEBUG') && WP_DEBUG) {
+			$message .= ' ' . $this->describeMissingParam($param);
+		}
+
+		$this->abortWithStatus($message, 404, '404 - Not Found');
+	}
+
+	protected function describeMissingParam(\ReflectionParameter $param): string {
+		$function = $param->getDeclaringFunction();
+		$name     = $function instanceof \ReflectionMethod
+			? $function->class . '::' . $function->name . '()'
+			: 'the closure at ' . $function->getFileName() . ':' . $function->getStartLine();
+
+		return 'Missing value for the required parameter $' . $param->getName() . ' of ' . $name . '.';
 	}
 
 	/**
@@ -3136,6 +3230,13 @@ trait RouteTrait {
 	}
 
 	/**
+	 * Class mà resolveModelParam() tìm được từ dữ liệu của request.
+	 */
+	protected function isBindableModel(string $className): bool {
+		return is_subclass_of($className, Model::class) || is_subclass_of($className, OptionModel::class) || is_a($className, UserModel::class, true);
+	}
+
+	/**
 	 * Hỏi Gate của Laravel (Policy / Gate::define) cho 'can:' middleware.
 	 *
 	 * Gate dùng user resolver của auth (đã có fallback user WordPress trong WPSP),
@@ -3346,6 +3447,11 @@ trait RouteTrait {
 		}
 
 		$this->sendHeaders($headers);
+
+		// Action "index" của trang quản trị chạy khi wp-admin đã in khung trang: wp_die() chỉ in message vào khung, không gửi mã lỗi.
+		if (!headers_sent()) {
+			status_header($status);
+		}
 
 		wp_die('<h1>' . $title . '</h1><p>' . esc_html($message) . '</p>', $title, [
 			'back_link' => true,
