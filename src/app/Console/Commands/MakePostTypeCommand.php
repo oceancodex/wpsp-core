@@ -46,6 +46,7 @@ class MakePostTypeCommand extends Command {
 
 		// Kiểm tra chuỗi hợp lệ.
 		$this->validateSlug($name);
+		$this->validateLength($name, 20);
 
 		// Chuẩn bị thêm các biến để sử dụng.
 		$className = preg_replace('/[^A-Za-z0-9_]/', '_', $name);

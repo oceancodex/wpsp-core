@@ -2,7 +2,9 @@
 
 namespace WPSPCORE\App\Auth\Access;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Ability không có Gate::define() và không có Policy → hỏi capability của WordPress.
@@ -38,24 +40,20 @@ class CapabilityFallback {
 
 			// Chỉ "cho phép" mới ghi đè. Không có quyền → null để Gate xử lý tiếp,
 			// không chặn nhầm các after callback / ability khác.
-			return static::check((string)$ability, (array)$arguments, $user) ? true : null;
+			return static::check((string)$ability, (array)$arguments, $user, $app) ? true : null;
 		});
 	}
 
 	/**
-	 * user_can() với user được truyền vào nếu là user WordPress, ngược lại với user WordPress đang đăng nhập.
+	 * user_can() với tài khoản WordPress của $user (xem wordPressUserOf()), $user = null: tài khoản WordPress đang đăng nhập.
 	 * Đối số: model (getKey / ID / id) / số → ID; tên class → bỏ qua; scalar khác → giữ nguyên. Khách → từ chối.
 	 */
-	public static function check(string $ability, array $arguments = [], $user = null): bool {
+	public static function check(string $ability, array $arguments = [], $user = null, $app = null): bool {
 		if (!function_exists('user_can') || !function_exists('wp_get_current_user')) {
 			return false;
 		}
 
-		if (is_object($user) && method_exists($user, 'wpUser')) {
-			$user = $user->wpUser();
-		}
-
-		$wpUser = $user instanceof \WP_User ? $user : wp_get_current_user();
+		$wpUser = $user === null ? wp_get_current_user() : static::wordPressUserOf($user, $app ?? Container::getInstance());
 
 		if (!$wpUser instanceof \WP_User || !$wpUser->exists()) {
 			return false;
@@ -81,6 +79,58 @@ class CapabilityFallback {
 		}
 
 		return (bool)user_can($wpUser, $ability, ...$capabilityArgs);
+	}
+
+	/**
+	 * Tài khoản WordPress dùng để kiểm tra quyền của $user, null = không có quyền WordPress nào.
+	 *
+	 * - \WP_User, UserModel, model của bảng users: chính tài khoản đó, không phải người đang đăng nhập.
+	 * - Tài khoản riêng của plugin (UsersModel) không có quyền WordPress. Riêng tài khoản đang dùng trang thì theo tài khoản WordPress
+	 *   đang đăng nhập cùng lúc. Nếu áp cho mọi tài khoản, Gate::forUser($khach)->allows('manage_options') được duyệt chỉ vì
+	 *   người mở trang là quản trị viên.
+	 */
+	protected static function wordPressUserOf($user, $app): ?\WP_User {
+		if ($user instanceof \WP_User) {
+			return $user;
+		}
+
+		if (is_object($user) && method_exists($user, 'wpUser')) {
+			return $user->wpUser();
+		}
+
+		if ($user instanceof Model && static::isWordPressTable($user)) {
+			return get_userdata((int)$user->getKey()) ?: null;
+		}
+
+		return static::isCurrentUser($user, $app) ? wp_get_current_user() : null;
+	}
+
+	/** Model đọc đúng bảng users của WordPress. So cả tên database: plugin có thể có bảng cùng tên ở database khác. */
+	protected static function isWordPressTable(Model $user): bool {
+		global $wpdb;
+
+		$connection = $user->getConnection();
+
+		return $connection->getTablePrefix() . $user->getTable() === $wpdb->users && $connection->getDatabaseName() === DB_NAME;
+	}
+
+	/** $user có phải tài khoản đang đăng nhập (guard mặc định) không. */
+	protected static function isCurrentUser($user, $app): bool {
+		try {
+			$current = ($app->make('auth')->userResolver())();
+		}
+		catch (\Throwable $e) {
+			return false;
+		}
+
+		if (!is_object($current) || $current === $user) {
+			return $current === $user;
+		}
+
+		return $current::class === $user::class
+			&& method_exists($user, 'getAuthIdentifier')
+			&& $user->getAuthIdentifier() !== null
+			&& (string)$user->getAuthIdentifier() === (string)$current->getAuthIdentifier();
 	}
 
 }

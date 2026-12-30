@@ -91,6 +91,40 @@ trait CommandsTrait {
 		if (in_array(strtolower($className), $reserved, true)) {
 			$this->fail('The ' . $inputName . ': "' . $className . '" is reserved by PHP and cannot be used as a class name. Please choose another one.');
 		}
+
+		$this->ensureNotImportedByStub($className, $inputName);
+	}
+
+	/**
+	 * Tệp mẫu của lệnh có "use Illuminate\Http\Request;" thì class sắp tạo không được tên là "request": PHP báo "Cannot declare class ...
+	 * because the name is already in use" và cả site lẫn artisan ngừng chạy. Phải kiểm tra trước khi ghi bất kỳ tệp nào.
+	 *
+	 * Tệp mẫu của lệnh make:post-type là post-type.stub, có thể thêm "-view", "-template".
+	 */
+	protected function ensureNotImportedByStub($className, $inputName = 'name') {
+		$stub  = preg_quote(substr((string)$this->getName(), strlen('make:')), '/');
+		$files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__ . '/../Stubs', \FilesystemIterator::SKIP_DOTS));
+
+		foreach ($files as $file) {
+			if (!preg_match('/^' . $stub . '(-view|-template)?\.stub$/', $file->getFilename())) {
+				continue;
+			}
+
+			$imports = $this->importedNames(str_replace(['{{ ', ' }}'], '', file_get_contents($file->getPathname())));
+
+			if (isset($imports[strtolower($className)])) {
+				$this->fail('The ' . $inputName . ': "' . $className . '" cannot be used: the new file already imports a class named "' . basename(str_replace('\\', '/', $imports[strtolower($className)])) . '". Please choose another one.');
+			}
+		}
+	}
+
+	/**
+	 * WordPress không đăng ký tên dài quá giới hạn (post type 20 ký tự, taxonomy 32), và chỉ báo khi bật WP_DEBUG.
+	 */
+	public function validateLength($string, $max, $inputName = 'name') {
+		if (strlen($string) > $max) {
+			$this->fail('The ' . $inputName . ': "' . $string . '" is too long! WordPress allows at most ' . $max . ' characters, this one has ' . strlen($string) . '.');
+		}
 	}
 
 	public function validatePath($path = null, $inputName = 'path') {
@@ -228,23 +262,30 @@ trait CommandsTrait {
 	 * và làm sập cả site. Gặp trường hợp này thì không ghi vào tệp route.
 	 */
 	protected function ensureNoImportConflict($routeName, $routeContent, $newLineUseClass) {
-		$imports = function($code) {
-			preg_match_all('/^use\s+\\\\?([\w\\\\]+?)(?:\s+as\s+(\w+))?\s*;/mi', $code, $matches, PREG_SET_ORDER);
-			foreach ($matches as $match) {
-				$alias          = ($match[2] ?? '') ?: basename(str_replace('\\', '/', $match[1]));
-				$list[strtolower($alias)] = $match[1];
-			}
-			return $list ?? [];
-		};
-
 		// Chính class khai báo trong tệp route (vd: "class Shortcodes") cũng chiếm một tên.
-		$used = $imports($routeContent) + [strtolower($routeName) => 'routes/' . $routeName . '.php'];
+		$used = $this->importedNames($routeContent) + [strtolower($routeName) => 'routes/' . $routeName . '.php'];
 
-		foreach ($imports($newLineUseClass) as $alias => $class) {
+		foreach ($this->importedNames($newLineUseClass) as $alias => $class) {
 			if (isset($used[$alias]) && strcasecmp($used[$alias], $class) !== 0) {
 				$this->fail('The class "' . $class . '" was created but NOT added to routes/' . $routeName . '.php: the name "' . $alias . '" is already used there by "' . $used[$alias] . '". Please delete the new file and choose another name.');
 			}
 		}
+	}
+
+	/**
+	 * Các tên mà những dòng "use ...;" trong $code chiếm: [tên viết thường => tên class đầy đủ].
+	 */
+	protected function importedNames($code) {
+		preg_match_all('/^use\s+\\\\?([\w\\\\]+?)(?:\s+as\s+(\w+))?\s*;/mi', $code, $matches, PREG_SET_ORDER);
+
+		$names = [];
+
+		foreach ($matches as $match) {
+			$alias = ($match[2] ?? '') ?: basename(str_replace('\\', '/', $match[1]));
+			$names[strtolower($alias)] = $match[1];
+		}
+
+		return $names;
 	}
 
 	/*

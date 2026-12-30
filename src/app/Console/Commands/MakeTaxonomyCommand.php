@@ -46,6 +46,7 @@ class MakeTaxonomyCommand extends Command {
 
 		// Kiểm tra chuỗi hợp lệ.
 		$this->validateClassName($name);
+		$this->validateLength($name, 32);
 
 		// Kiểm tra tồn tại.
 		$classPath = $mainPath . '/app/WordPress/Taxonomies/' . $name . '.php';

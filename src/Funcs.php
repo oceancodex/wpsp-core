@@ -3,6 +3,8 @@
 namespace WPSPCORE;
 
 use NumberFormatter;
+use WPSPCORE\App\Database\OptionModel;
+use WPSPCORE\App\Database\UserModel;
 use WPSPCORE\App\Routes\RouteRegexParser;
 
 /**
@@ -1032,6 +1034,8 @@ class Funcs extends BaseInstances {
 				$routeUrl = $map['full_path_regex'];
 		}
 
+		$args = $this->_routeArguments($args, $routeUrl);
+
 		// ❗ Plain version (dùng cho xây URL)
 		$finalUrl = $routeUrl;
 
@@ -1171,6 +1175,45 @@ class Funcs extends BaseInstances {
 		}
 
 		return $finalUrl;
+	}
+
+	/**
+	 * Tham số của _route(), viết được như route() của Laravel:
+	 *
+	 * - Model → khoá của model trên URL (getRouteKey()), enum → giá trị của enum. Không đưa cả đối tượng vào URL.
+	 * - Không cần ghi tên: route('AdminPages', 'posts.edit', $post), route(..., [$post, 2]) điền lần lượt vào các tham số của đường dẫn.
+	 */
+	protected function _routeArguments($args, $routeUrl) {
+		// null / true: route('ten', null, true), route('ten', true).
+		if ($args === null || $args === '' || is_bool($args)) {
+			return $args;
+		}
+
+		$args = is_array($args) ? $args : [$args];
+
+		array_walk_recursive($args, function(&$value) {
+			if ($value instanceof \BackedEnum) {
+				$value = $value->value;
+			}
+			elseif (is_object($value) && method_exists($value, 'getRouteKey')) {
+				$value = $value->getRouteKey();
+			}
+			elseif ($value instanceof OptionModel || $value instanceof UserModel) {
+				$value = $value->id;
+			}
+		});
+
+		preg_match_all('/\(\?P<(\w+)>|\{(\w+)\??}/', $routeUrl, $matches, PREG_SET_ORDER);
+		$names = array_values(array_diff(array_map(fn($match) => end($match), $matches), array_keys($args)));
+
+		foreach ($args as $key => $value) {
+			if (is_int($key) && $names) {
+				unset($args[$key]);
+				$args[array_shift($names)] = $value;
+			}
+		}
+
+		return $args;
 	}
 
 	public function _trans($string, $replaces = [], $forceWordPress = false) {

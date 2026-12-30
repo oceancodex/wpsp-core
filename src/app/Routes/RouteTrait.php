@@ -253,7 +253,8 @@ trait RouteTrait {
 			$middlewares = [$middlewares];
 		}
 
-		$args = (array)$args;
+		$args        = (array)$args;
+		$middlewares = $this->withoutExcludedMiddleware($middlewares, $args['route'] ?? null);
 
 		// Mỗi phần tử top-level là 1 block. Route PASS khi TẤT CẢ block PASS.
 		foreach ($middlewares as $blockMiddleware) {
@@ -274,6 +275,83 @@ trait RouteTrait {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Bỏ các middleware mà action của route loại ra bằng #[WithoutMiddleware(...)] (Laravel), kể cả middleware khai báo ở route
+	 * và ở nhóm route.
+	 *
+	 * Phải bỏ hẳn khỏi cây chứ không coi là "đạt": trong nhóm OR, một phần tử đạt sẽ mở route cho mọi người.
+	 */
+	protected function withoutExcludedMiddleware(array $middlewares, $route): array {
+		$callback = $route instanceof RouteData ? $route->callback : null;
+
+		if (!is_array($callback) || !isset($callback[0], $callback[1]) || !is_string($callback[1])) {
+			return $middlewares;
+		}
+
+		$excluded = $this->controllerAttributes($callback[0], $callback[1], 'Illuminate\\Routing\\Attributes\\Controllers\\WithoutMiddleware');
+
+		if (empty($excluded)) {
+			return $middlewares;
+		}
+
+		$excluded = array_map([$this, 'middlewareFullName'], $excluded);
+
+		// Phân biệt nhóm và middleware lá giống isPassedMiddleware() (cấp ngoài cùng) và evaluateMiddlewareBlock() (các cấp trong).
+		$filter = function(array $nodes, bool $isRoot = false) use (&$filter, $excluded) {
+			foreach ($nodes as $key => $node) {
+				if ($key === 'relation') {
+					continue;
+				}
+
+				if (is_array($node) && ($isRoot ? !$this->isClassMethodLeaf($node) : array_key_exists('relation', $node))) {
+					$nodes[$key] = $filter($node);
+				}
+				elseif ($this->isExcludedMiddleware($node, $excluded)) {
+					unset($nodes[$key]);
+				}
+			}
+
+			return $nodes;
+		};
+
+		return $filter($middlewares, true);
+	}
+
+	/**
+	 * Giống Laravel: trùng tên (kèm tham số), hoặc là class con của class bị loại. Closure không loại được.
+	 */
+	protected function isExcludedMiddleware($middleware, array $excluded): bool {
+		$name = is_array($middleware) ? ($middleware[0] ?? null) : $middleware;
+
+		if (!is_string($name)) {
+			return false;
+		}
+
+		$name = $this->middlewareFullName($name);
+
+		foreach ($excluded as $exclude) {
+			if ($name === $exclude || (class_exists($name) && class_exists($exclude) && is_subclass_of($name, $exclude))) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Đổi tên ngắn thành tên class để so sánh: 'auth:api' → 'Illuminate\Auth\Middleware\Authenticate:api'.
+	 */
+	protected function middlewareFullName(string $name): string {
+		[$class, $params] = array_pad(explode(':', ltrim($name, '\\'), 2), 2, null);
+
+		if (!class_exists($class)) {
+			$target = $this->middlewareAlias($class);
+			$class  = is_string($target) ? ltrim($target, '\\') : $class;
+		}
+
+		return $params === null ? $class : $class . ':' . $params;
 	}
 
 	/**
@@ -693,10 +771,21 @@ trait RouteTrait {
 		}
 
 		$arguments = [];
-		foreach ($parts as $model) {
-			if ($model !== '') {
-				$arguments[] = $this->resolveAuthorizationArgument($model, $request, $args);
+		try {
+			foreach ($parts as $model) {
+				if ($model !== '') {
+					$arguments[] = $this->resolveAuthorizationArgument($model, $request, $args);
+				}
 			}
+		}
+		catch (\Throwable $e) {
+			if ($this->getResponseStatusCode($e) === null) {
+				throw $e;
+			}
+
+			// Tham số không hợp lệ (404) = chặn route này, trang lỗi chỉ gửi khi route được truy cập.
+			$this->rememberBlockedMiddlewareResponse($request, $e);
+			return false;
 		}
 
 		[$allowed, $message, $status] = $this->authorizeAbility($ability, $arguments, $request);
@@ -761,8 +850,8 @@ trait RouteTrait {
 	 *
 	 * Thứ tự:
 	 * 1) $args['parameters'] — params đã bind (controller middleware chạy ngay trước action).
-	 * 2) Action của route (RouteData::$callback) khai báo param $name kiểu Model
-	 *    → model binding (xem resolveModelParam()).
+	 * 2) Action của route (RouteData::$callback) khai báo param $name kiểu Model hoặc enum
+	 *    → model binding (xem resolveModelParam()), case của enum (xem resolveEnumParam()).
 	 * 3) Giá trị thô, đọc theo cùng thứ tự với action (xem routeInput()).
 	 *
 	 * Route chưa chạy getCallParams() khi middleware được đánh giá, nên phải tự
@@ -782,10 +871,15 @@ trait RouteTrait {
 		$sources = $this->routeMatchSources($route, $request, $args['wpRestRequest'] ?? null);
 		$param   = $this->routeActionParameter($route, $name);
 
-		if ($param !== null && ($className = $this->getClassFromType($param->getType()))) {
-			[$isModel, $model] = $this->resolveModelParam($param, $className, $sources);
-			if ($isModel) {
-				return $model;
+		// #[CurrentUser] $user...: action không nhận giá trị này từ request, nên chỉ được đọc {user} trong đường dẫn.
+		if ($param !== null && $this->contextualAttribute($param)) {
+			$sources = ['named' => $sources['named']];
+		}
+
+		if ($param !== null) {
+			[$isBound, $value] = $this->resolveBoundParam($param, $sources, false);
+			if ($isBound) {
+				return $value;
 			}
 		}
 
@@ -1651,7 +1745,7 @@ trait RouteTrait {
 	 * - Regex capture parsing (named + positional)
 	 * - Request source aggregation (attributes, POST, GET), chỉ với route HTTP
 	 * - Primitive param binding
-	 * - Class param binding (Request, __wpspConstruct, model binding nếu có)
+	 * - Class param binding (Request, __wpspConstruct, enum, model binding nếu có)
 	 * - Metadata injection
 	 * - Request → route parameter bridging
 	 *
@@ -1664,7 +1758,8 @@ trait RouteTrait {
 	 *
 	 * Param kiểu class: xem resolveClassParam() (khác nhau giữa CORE / LITE).
 	 * Param kiểu class không được resolve tại đây → KHÔNG đưa vào $callParams,
-	 * container / manual DI tự inject khi gọi.
+	 * container / manual DI tự inject khi gọi. Param có attribute của Laravel (#[CurrentUser], #[Config]...) cũng vậy,
+	 * xem contextualAttribute().
 	 *
 	 * Khác biệt có chủ đích giữa 2 nhánh:
 	 * - Route KHÔNG match: params < meta < $args (args ghi đè).
@@ -1720,6 +1815,8 @@ trait RouteTrait {
 			'request_path'    => $requestPath,
 		];
 
+		$contextual = []; // Tên các param do attribute của Laravel quyết định giá trị.
+
 		/*
 		 * ----- Route KHÔNG khớp: primitive = giá trị mặc định hoặc null, class để container inject -----
 		 */
@@ -1732,6 +1829,16 @@ trait RouteTrait {
 				// Hook args vẫn được dùng dù route không khớp.
 				if (array_key_exists($name, $hookArgs)) {
 					$callParams[$name] = $hookArgs[$name];
+					continue;
+				}
+
+				if ($this->contextualAttribute($param)) {
+					$contextual[$name] = true;
+					continue;
+				}
+
+				if ($enum = $this->backedEnumOf($param)) {
+					$callParams[$name] = $this->resolveEnumParam($param, $enum, null);
 					continue;
 				}
 
@@ -1754,7 +1861,7 @@ trait RouteTrait {
 			}
 
 			// Thứ tự ghi đè: params < meta < args. Phần dư hook args (variadic) nối vào cuối.
-			return array_merge($callParams, $meta, $args, $this->variadicHookArgs($hookArgs));
+			return array_diff_key(array_merge($callParams, $meta, $args, $this->variadicHookArgs($hookArgs)), $contextual);
 		}
 
 		/*
@@ -1782,6 +1889,32 @@ trait RouteTrait {
 			// 0) Hook args của WordPress luôn ưu tiên cao nhất.
 			if (array_key_exists($name, $hookArgs)) {
 				$callParams[$name] = $hookArgs[$name];
+				continue;
+			}
+
+			// #[CurrentUser], #[Config]...: container lấy giá trị, không đọc từ request.
+			// {user} trong đường dẫn vẫn được đổi thành model / enum như Laravel, cho #[RouteParameter] và $request->route('user').
+			if ($attribute = $this->contextualAttribute($param)) {
+				$contextual[$name] = $attribute;
+
+				if (array_key_exists($name, $named)) {
+					[$isBound, $value] = $this->resolveBoundParam($param, ['named' => $named]);
+					if ($isBound) {
+						$callParams[$name] = $value;
+					}
+				}
+				continue;
+			}
+
+			// Param kiểu enum: đọc như primitive rồi đổi thành case tương ứng.
+			if ($enum = $this->backedEnumOf($param)) {
+				[$found, $value] = $this->routeInput($sources, $name);
+
+				if (!$found && isset($positional[$posIndex])) {
+					$value = $positional[$posIndex++];
+				}
+
+				$callParams[$name] = $this->resolveEnumParam($param, $enum, $value);
 				continue;
 			}
 
@@ -1839,6 +1972,21 @@ trait RouteTrait {
 			$args['route']->parameters = $this->routeParametersFrom($callParams);
 		}
 
+		// Có mặt trong $callParams thì container dùng luôn giá trị đó, bỏ qua attribute.
+		$routeParameters = array_intersect_key($callParams, $named);
+		$callParams      = array_diff_key($callParams, $contextual);
+
+		// #[RouteParameter('id')]: container đọc từ URL đang mở, còn rest_do_request() gọi route này từ một URL khác.
+		foreach ($contextual as $name => $attribute) {
+			if ($attribute->getName() === 'Illuminate\\Container\\Attributes\\RouteParameter') {
+				$key = $attribute->newInstance()->parameter ?? $name;
+
+				if (array_key_exists($key, $routeParameters)) {
+					$callParams[$name] = $routeParameters[$key];
+				}
+			}
+		}
+
 		// Phần dư của hook args cho tham số variadic (key số → nối vào cuối).
 		foreach ($this->variadicHookArgs($hookArgs) as $value) {
 			$callParams[] = $value;
@@ -1859,6 +2007,79 @@ trait RouteTrait {
 		unset($callParams['route']);
 
 		return array_filter($callParams, fn($value) => !($value instanceof Request));
+	}
+
+	/**
+	 * Attribute của Laravel quyết định giá trị của param: #[CurrentUser], #[Config('app.name')], #[RouteParameter('id')]... (null = không có).
+	 *
+	 * Không được đọc giá trị của các param này từ request: nếu không, "?user=1" biến #[CurrentUser] $user thành tài khoản khác.
+	 */
+	protected function contextualAttribute(\ReflectionParameter $param): ?\ReflectionAttribute {
+		$contract = 'Illuminate\\Contracts\\Container\\ContextualAttribute';
+
+		return interface_exists($contract) ? ($param->getAttributes($contract, \ReflectionAttribute::IS_INSTANCEOF)[0] ?? null) : null;
+	}
+
+	/**
+	 * Param nhận dữ liệu của request rồi đổi thành enum hoặc model.
+	 *
+	 * @return array{0: bool, 1: mixed} [là enum / model?, giá trị].
+	 */
+	protected function resolveBoundParam(\ReflectionParameter $param, array $sources, bool $abort = true): array {
+		if ($enum = $this->backedEnumOf($param)) {
+			return [true, $this->resolveEnumParam($param, $enum, $this->routeInput($sources, $param->getName())[1], $abort)];
+		}
+
+		$className = $this->getClassFromType($param->getType());
+
+		return $className ? $this->resolveModelParam($param, $className, $sources) : [false, null];
+	}
+
+	/**
+	 * Tên enum của param nếu đó là enum có giá trị (enum Status: string), ngược lại null.
+	 */
+	protected function backedEnumOf(\ReflectionParameter $param): ?string {
+		$className = $param->isVariadic() ? null : $this->getClassFromType($param->getType());
+
+		return $className && is_a($className, \BackedEnum::class, true) ? $className : null;
+	}
+
+	/**
+	 * Đổi dữ liệu của request thành case của enum, như Laravel.
+	 *
+	 * - Không có dữ liệu hoặc để trống ("?status="): giá trị mặc định của param, không có thì null.
+	 * - Không khớp case nào: 404. $abort = false: ném exception để middleware chặn riêng route này, vì middleware của nhiều route
+	 *   (menu, widget...) chạy trên mọi trang.
+	 */
+	protected function resolveEnumParam(\ReflectionParameter $param, string $enum, $value, bool $abort = true) {
+		if ($value instanceof $enum) {
+			return $value;
+		}
+
+		if ($value === null || ($value === '' && $param->allowsNull()) || ($value === '' && $param->isDefaultValueAvailable())) {
+			return $param->isDefaultValueAvailable() ? $param->getDefaultValue() : null;
+		}
+
+		$case = null;
+
+		if (is_scalar($value)) {
+			// Enum số chỉ nhận số nguyên: tryFrom('abc') ném TypeError.
+			$isInt = (string)(new \ReflectionEnum($enum))->getBackingType() === 'int';
+			$value = $isInt ? filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) : (string)$value;
+			$case  = $value === null ? null : $enum::tryFrom($value);
+		}
+
+		if ($case === null) {
+			$message = $this->funcs->_trans('Data not found.', [], true);
+
+			if (!$abort) {
+				throw $this->makeDenialException(404, $message);
+			}
+
+			$this->abortWithStatus($message, 404, '404 - Not Found');
+		}
+
+		return $case;
 	}
 
 	/**
@@ -2052,6 +2273,7 @@ trait RouteTrait {
 	 *   ngược lại để DI (vd: TestService $service, Request $request) và KHÔNG tiêu thụ đối số.
 	 * - Param nullable nhận được null từ WP → nhận null.
 	 * - Param variadic → nhận toàn bộ phần còn lại (key số).
+	 * - Param có attribute của Laravel (#[CurrentUser]...) → để DI, KHÔNG tiêu thụ đối số.
 	 *
 	 * Nhờ vậy cả 2 cách viết đều đúng:
 	 * - updatePost($post_id, $post, $update, Request $request, TestService $testService)
@@ -2084,6 +2306,10 @@ trait RouteTrait {
 		foreach ($parameters as $param) {
 			if ($i >= $total) {
 				break;
+			}
+
+			if ($this->contextualAttribute($param)) {
+				continue;
 			}
 
 			if ($param->isVariadic()) {
@@ -2451,6 +2677,7 @@ trait RouteTrait {
 	 *       edit / update → can:update,user  destroy → can:delete,user
 	 * - $this->middleware('can:update,user')->only('edit', 'update');   (InstanceMiddlewareTrait)
 	 * - implements HasMiddleware + public static function middleware(): array   (Laravel 11+)
+	 * - #[Middleware('auth')], #[Authorize('update', 'user')] trên class hoặc method   (Laravel 13)
 	 *
 	 * Chỉ áp dụng khi method đang gọi CHÍNH LÀ action của route (RouteData::$callback[1]),
 	 * vd: 'show', 'update', hoặc 'index' khi trang admin render. Các method vòng đời
@@ -2558,6 +2785,7 @@ trait RouteTrait {
 	 * - getMiddleware(): [['middleware' => ..., 'options' => ['only' => [...], 'except' => [...]]], ...]
 	 *   (Illuminate\Routing\Controller / InstanceMiddlewareTrait).
 	 * - HasMiddleware: static middleware() trả Middleware (->only() / ->except()), string hoặc Closure.
+	 * - Attribute #[Middleware], #[Authorize] (class con của #[Middleware]) trên class và method.
 	 */
 	protected function instanceMiddlewareFor($instance, string $method): array {
 		$result = [];
@@ -2589,6 +2817,35 @@ trait RouteTrait {
 				}
 				else {
 					$result[] = $middleware;
+				}
+			}
+		}
+
+		return array_merge($result, $this->controllerAttributes($instance, $method, 'Illuminate\\Routing\\Attributes\\Controllers\\Middleware'));
+	}
+
+	/**
+	 * Middleware ghi trong các attribute $attribute áp cho $method: của class (class cha trước), rồi tới của method.
+	 */
+	protected function controllerAttributes($class, string $method, string $attribute): array {
+		if (!class_exists($attribute) || !method_exists($class, $method)) {
+			return [];
+		}
+
+		$targets = [new \ReflectionMethod($class, $method)];
+
+		for ($reflection = new \ReflectionClass($class); $reflection; $reflection = $reflection->getParentClass()) {
+			array_unshift($targets, $reflection);
+		}
+
+		$result = [];
+
+		foreach ($targets as $target) {
+			foreach ($target->getAttributes($attribute, \ReflectionAttribute::IS_INSTANCEOF) as $item) {
+				$item = $item->newInstance();
+
+				if ($this->middlewareAppliesTo(['only' => $item->only, 'except' => $item->except], $method)) {
+					$result[] = $item->middleware;
 				}
 			}
 		}
@@ -3502,7 +3759,8 @@ trait RouteTrait {
 	/**
 	 * Eloquent model binding cho 1 param.
 	 *
-	 * - Có ID (đọc theo cùng thứ tự với các tham số khác, xem routeInput()): findOrFail(ID).
+	 * - Có giá trị (đọc theo cùng thứ tự với các tham số khác, xem routeInput()): $model->resolveRouteBinding() như Laravel.
+	 *   Mặc định tìm theo khóa chính; model đổi cột bằng getRouteKeyName() / #[RouteKey('slug')] hoặc tự viết resolveRouteBinding().
 	 *   Không tìm thấy → do_action('{app}_model_not_found') rồi dừng với mã 404.
 	 *   Lỗi khác khi truy vấn → ghi log rồi dừng với mã 500.
 	 * - Không có ID, param có default: thử findOrFail(default),
@@ -3526,7 +3784,15 @@ trait RouteTrait {
 			}
 
 			try {
-				return $this->requestStash($request, $memoKey, $className::query()->findOrFail($modelId));
+				// Luôn so sánh dạng chuỗi như Laravel: body JSON gửi số 0 thì MySQL coi mọi slug không bắt đầu bằng số là bằng nhau.
+				// "?id[]=1" không phải giá trị của một route.
+				$model = is_scalar($modelId) ? $this->containerMake($className)->resolveRouteBinding((string)$modelId) : null;
+
+				if ($model === null) {
+					throw (new ModelNotFoundException)->setModel($className, is_scalar($modelId) ? [$modelId] : []);
+				}
+
+				return $this->requestStash($request, $memoKey, $model);
 			}
 			catch (ModelNotFoundException $exception) {
 				// Nơi nghe action dưới đây thường gửi trang lỗi rồi exit.

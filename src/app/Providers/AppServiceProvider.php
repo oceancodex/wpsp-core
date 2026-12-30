@@ -36,7 +36,10 @@ class AppServiceProvider extends ServiceProvider {
 		// Driver "wordpress" cho guard, "transient" / "object" / "phpfastcache" cho cache.
 		$this->callAfterResolving('auth', fn(AuthManager $auth) => $auth->extend(
 			'wordpress',
-			fn($app, $name, $config) => new WordPressGuard($auth->createUserProvider($config['provider'] ?? null))
+			fn($app, $name, $config) => new WordPressGuard(
+				$auth->createUserProvider($config['provider'] ?? null),
+				$app['config']->get('auth.wp_user_model') ?? $app['funcs']->_getRootNamespace() . '\\App\\Models\\WPUsersModel'
+			)
 		));
 		$this->callAfterResolving('cache', fn(CacheManager $cache) => WordPressDrivers::register($cache));
 
