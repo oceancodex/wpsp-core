@@ -36,6 +36,12 @@ abstract class BaseListTable extends \WP_List_Table {
 		$this->args           = $args;
 		$this->allowScreenIds = $allowScreenIds ?? $this->allowScreenIds;
 
+		// WP_List_Table cần các hàm về màn hình, WordPress chỉ nạp chúng trong wp-admin. Nạp khi tạo bảng, không nạp
+		// ở đầu file: nhiều plugin xem get_current_screen() có tồn tại là đang ở wp-admin.
+		foreach (['class-wp-screen', 'screen', 'template'] as $file) {
+			require_once ABSPATH . "wp-admin/includes/$file.php";
+		}
+
 		// Cần gọi __construct của parent trước.
 		parent::__construct($this->args);
 
