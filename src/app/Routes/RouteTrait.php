@@ -1761,7 +1761,7 @@ trait RouteTrait {
 	 * - Reflection callback signature (có cache)
 	 * - WordPress hook args (add_action / add_filter) theo signature
 	 * - Regex route matching / Ajax route compatibility
-	 * - Fallback param build khi route không match
+	 * - Fallback param build khi route không match, hoặc route không có URL riêng (shortcode, block, widget, meta box, cột...)
 	 * - Regex capture parsing (named + positional)
 	 * - Request source aggregation (attributes, POST, GET), chỉ với route HTTP
 	 * - Primitive param binding
@@ -1790,11 +1790,17 @@ trait RouteTrait {
 			$method = null;
 		}
 
-		$args        = (array)$args;
-		$parameters  = $this->reflectCallable($callbackOrClass, $method)->getParameters();
-		$hookArgs    = $this->mapHookArgs($parameters, (array)$wpParams);
-		$calledClass = static::class;
-		$isHook      = $this->isHookRoute($args['route'] ?? null);
+		$args       = (array)$args;
+		$parameters = $this->reflectCallable($callbackOrClass, $method)->getParameters();
+		$hookArgs   = $this->mapHookArgs($parameters, (array)$wpParams);
+		$route      = $args['route'] ?? null;
+		$isHook     = $this->isHookRoute($route);
+
+		// Tên của shortcode, block, widget, hook... không phải đường dẫn: [contact] đặt ở trang /contact/ không phải là route đang được truy cập.
+		$hasUrl = !$route instanceof RouteData || $route->isHttp();
+
+		// Xét class của route chứ không xét tên class: class của trang cũng gọi hàm này và có thể tên là OrderFilters.
+		$isHookRunner = $this instanceof Actions\Actions || $this instanceof Filters\Filters;
 
 		// Path đã là regex pattern (có thể chứa (?P<name>...)) → KHÔNG escape.
 		$forceRegex = $args['route']->args['force_regex'] ?? false;
@@ -1803,12 +1809,12 @@ trait RouteTrait {
 		$passed     = false;
 
 		// Route "Ajaxs" với method POST → so khớp action.
-		if (str_ends_with($calledClass, 'Ajaxs') && $this->request->getMethod() === 'POST') {
+		if ($this instanceof Ajaxs\Ajaxs && $this->request->getMethod() === 'POST') {
 			$passed = ($this->request->all()['action'] ?? null) === $fullPath;
 		}
 
 		// "Actions" / "Filters" không có request path (add_action / add_filter) → luôn coi như đang ở đúng path.
-		if (str_ends_with($calledClass, 'Actions') || str_ends_with($calledClass, 'Filters')) {
+		if ($isHookRunner) {
 			$requestPath = $fullPath;
 		}
 
@@ -1821,9 +1827,8 @@ trait RouteTrait {
 		elseif (
 			!empty($regexPath)
 			&& (
-				// Tên của hook không phải đường dẫn: "init" không khớp với URL "/initial".
-				(!$isHook && $this->matchedRouteUri($args['route'] ?? null, $fullPath, $regexPath, $requestPath, $matches) !== null)
-				|| $fullPath == $requestPath
+				$isHookRunner
+				|| ($hasUrl && ($this->matchedRouteUri($route, $fullPath, $regexPath, $requestPath, $matches) !== null || $fullPath == $requestPath))
 			)
 		) {
 			$passed = true;
@@ -1857,6 +1862,15 @@ trait RouteTrait {
 				if ($this->contextualAttribute($param)) {
 					$contextual[$name] = true;
 					continue;
+				}
+
+				// Đối số WordPress truyền cho cột, shortcode, meta box... là chuỗi hoặc số: đổi thành case của enum hoặc model.
+				if (is_scalar($args[$name] ?? null)) {
+					[$isBound, $value] = $this->resolveBoundParam($param, ['args' => $args]);
+					if ($isBound) {
+						$args[$name] = $value;
+						continue;
+					}
 				}
 
 				if ($enum = $this->backedEnumOf($param)) {
@@ -2381,7 +2395,7 @@ trait RouteTrait {
 	protected function isWpEmptyHookPlaceholder(array $wpParams): bool {
 		return count($wpParams) === 1
 			&& $wpParams[0] === ''
-			&& !str_ends_with(static::class, 'Filters');
+			&& !$this instanceof Filters\Filters;
 	}
 
 	/**

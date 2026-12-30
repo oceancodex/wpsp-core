@@ -345,6 +345,7 @@ class UsersPage {
 - Model được tìm bằng `findOrFail`. Không tìm thấy thì chạy action `{prefix}_model_not_found` rồi dừng với mã 404: trang lỗi (message đã escape), hoặc JSON nếu client muốn JSON. Lỗi khác khi truy vấn (vd: thiếu bảng) không chạy action này: ghi log rồi dừng với mã 500, message chỉ hiện khi `WP_DEBUG`.
 - URL không có tham số đó (vd: `?page=orders` với `show(Order $order)`) cũng là 404, message ghi rõ tên tham số khi `WP_DEBUG`. Muốn action vẫn chạy thì cho phép null: `show(?Order $order)`.
 - `Route::action()` / `Route::filter()` không có dữ liệu của URL để tìm model. Action bắt buộc phải có model hoặc enum mà hook không truyền vào sẽ bị bỏ qua và ghi log, filter giữ nguyên giá trị.
+- Shortcode, block, widget, meta box, cột... không tìm model theo URL. Tham số trùng tên với đối số của WordPress được tìm theo đối số đó (vd: `index($output, $column_name, UsersModel $user_id)` của cột ở trang Thành viên), tham số khác nhận model rỗng do container tạo.
 - Middleware của trang quản trị, shortcode, widget, post type... chạy trên mọi trang. Không tìm thấy model của một route không phải trang đang mở thì chỉ route đó bị chặn (vd: không hiện trong menu), không gửi trang 404 và không chạy action này.
 - Route REST được gọi từ trong PHP (`rest_do_request()`): không dừng trang đang mở và không chạy action này, nơi gọi nhận response lỗi 404.
 - Middleware và action dùng chung một instance model, nên chỉ có 1 query.
