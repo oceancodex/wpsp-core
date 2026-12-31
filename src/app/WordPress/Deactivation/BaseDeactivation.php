@@ -188,10 +188,15 @@ abstract class BaseDeactivation extends BaseInstances {
 			// Khoá transient có dạng "{prefix}.{key}": dấu "." giúp không khớp nhầm plugin có tên dài hơn.
 			'transients'      => $clean([CachePrefix::keyPrefix($cachePrefix)]),
 			// wp-content/cache/{tên}.
-			'cache_dirs'      => $cachePrefix === '' ? [] : [CachePrefix::base($cachePrefix)],
+			'cache_dirs'      => $cachePrefix === '' ? [] : $this->cacheDirs(CachePrefix::base($cachePrefix)),
 			// wp-content/uploads/{tên}.
 			'storage_dirs'    => $this->storageDirs(),
 		];
+	}
+
+	/** Multisite: mỗi site con có thư mục "site{ID}-{tên}" riêng (xem SiteContext). */
+	protected function cacheDirs(string $name): array {
+		return [$name, ...array_map('basename', glob(WP_CONTENT_DIR . '/cache/site[0-9]*-' . $name, GLOB_ONLYDIR) ?: [])];
 	}
 
 	/** Thư mục storage nằm trong uploads (xem WPSP::storagePath()). Storage trong plugin tự mất khi xoá plugin. */

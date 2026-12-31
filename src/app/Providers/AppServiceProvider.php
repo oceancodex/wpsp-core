@@ -19,6 +19,7 @@ use WPSPCORE\App\Database\Blueprint;
 use WPSPCORE\App\Database\FactoryResolver;
 use WPSPCORE\App\Database\PackageMigrations;
 use WPSPCORE\App\Routes\PackageRoutes;
+use WPSPCORE\App\Support\SiteContext;
 use WPSPCORE\App\View\PhpEngine;
 
 class AppServiceProvider extends ServiceProvider {
@@ -42,6 +43,10 @@ class AppServiceProvider extends ServiceProvider {
 			)
 		));
 		$this->callAfterResolving('cache', fn(CacheManager $cache) => WordPressDrivers::register($cache));
+
+		// Multisite: cache và job theo từng site.
+		$this->app->singleton(SiteContext::class);
+		$this->app->make(SiteContext::class)->register();
 
 		// View PHP thuần có $this->extends(), section(), yield()...
 		$this->callAfterResolving('view.engine.resolver', fn($resolver) => $resolver->register('php', fn() => new PhpEngine()));
@@ -100,7 +105,7 @@ class AppServiceProvider extends ServiceProvider {
 		// url(), redirect('/x'), URL::signedRoute()... lấy gốc theo file PHP đang chạy, nên trong wp-admin và AJAX
 		// sẽ ra "/wp-admin/admin.php/x". Chế độ public/ (WPSP_ORIGINAL_START) không đi qua WordPress thì giữ nguyên.
 		if (function_exists('home_url') && !defined('WPSP_ORIGINAL_START')) {
-			$this->app['url']->forceRootUrl(home_url());
+			$this->app->make(SiteContext::class)->useSiteUrl();
 
 			// config:cache, route:cache và optimize dựng một Application mới thẳng từ bootstrap/app.php, không qua WPSP::start(),
 			// nên ở đó chưa có "funcs" và cũng không cần nối route vào WordPress.
