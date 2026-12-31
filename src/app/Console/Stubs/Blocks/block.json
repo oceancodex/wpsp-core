@@ -40,9 +40,9 @@
 			"isActive": ["level"]
 		}
 	],
-	"style":           ["file:./style.css", "example-style-registed-by-wp_register_style", 		"editor/frontend"],
+	"style":           ["file:./style-index.css", "example-style-registed-by-wp_register_style", 		"editor/frontend"],
 	"script":          ["file:./script.js", "example-script-registed-by-wp_register_script", 	"editor/frontend"],
-	"viewStyle":       ["file:./view.css", 	"example-style-registed-by-wp_register_style", 		"frontend"],
+	"viewStyle":       ["example-style-registed-by-wp_register_style", 		"frontend"],
 	"viewScript":      ["file:./view.js", 	"example-script-registed-by-wp_register_script", 	"frontend"],
 	"editorStyle":     ["file:./index.css", "example-style-registed-by-wp_register_style", 		"editor"],
 	"editorScript":    ["file:./index.js", 	"example-script-registed-by-wp_register_script", 	"editor"],
