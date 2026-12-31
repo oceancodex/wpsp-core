@@ -60,7 +60,7 @@ class MakeUserColumnCommand extends Command {
 		$viewPath  = $mainPath . '/resources/views/user-columns/' . $name . '.blade.php';
 
 		if (File::exists($classPath)) {
-			$this->error('Comment column: "' . $name . '" already exists! Please try again.');
+			$this->error('User column: "' . $name . '" already exists! Please try again.');
 			return 1;
 		}
 

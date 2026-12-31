@@ -60,7 +60,7 @@ class MakePluginColumnCommand extends Command {
 		$viewPath  = $mainPath . '/resources/views/plugin-columns/' . $name . '.blade.php';
 
 		if (File::exists($classPath)) {
-			$this->error('Media column: "' . $name . '" already exists! Please try again.');
+			$this->error('Plugin column: "' . $name . '" already exists! Please try again.');
 			return 1;
 		}
 
