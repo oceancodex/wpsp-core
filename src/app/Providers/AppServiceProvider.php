@@ -18,6 +18,7 @@ use WPSPCORE\App\Console\Commands\Extends\ModelMakeCommand;
 use WPSPCORE\App\Database\Blueprint;
 use WPSPCORE\App\Database\FactoryResolver;
 use WPSPCORE\App\Database\PackageMigrations;
+use WPSPCORE\App\Routes\MaintenanceSecret;
 use WPSPCORE\App\Routes\PackageRoutes;
 use WPSPCORE\App\Support\SiteContext;
 use WPSPCORE\App\View\PhpEngine;
@@ -111,6 +112,7 @@ class AppServiceProvider extends ServiceProvider {
 			// nên ở đó chưa có "funcs" và cũng không cần nối route vào WordPress.
 			if ($this->app->bound('funcs')) {
 				(new PackageRoutes($this->app['funcs']))->init();
+				(new MaintenanceSecret($this->app['funcs']))->init();
 			}
 		}
 

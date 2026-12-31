@@ -11,6 +11,7 @@ use WPSPCORE\App\Cache\WordPressDrivers;
 /**
  * Multisite: cache, URL và job trong hàng đợi đi theo site đang chạy. Website thường: không làm gì.
  *
+ * - URL: url(), route() theo site hiện tại, kể cả sau switch_to_blog().
  * - Cache: mỗi site con một prefix ("site2-...") hoặc một thư mục ("...-site2"). Site chính giữ nguyên key cũ.
  *   Store "transient" và "object" không cần: WordPress đã tách theo site. Tắt bằng config "cache.per_site" => false.
  * - Session, giới hạn số lần thử, chế độ bảo trì và cache quyền của spatie/laravel-permission vẫn dùng chung cả mạng,
@@ -46,13 +47,20 @@ class SiteContext {
 			$this->app['events']->listen('cache:cleared', fn($store = null) => $this->clearOtherSites($store));
 		}
 
+		$this->app->extend('url', fn($url) => SiteUrlGenerator::from($url));
 		$this->bindJobsToSite();
 	}
 
-	/** url(), route(), config('app.url')... theo site đang chạy, kể cả khi đã chạy config:cache ở site khác. */
+	/**
+	 * url(), route(), config('app.url')... theo site của request hoặc của job, kể cả khi đã chạy config:cache ở site khác.
+	 *
+	 * Sau switch_to_blog(): url(), route() tự đổi theo (xem SiteUrlGenerator), còn config('app.url') giữ nguyên.
+	 */
 	public function useSiteUrl(): void {
-		$url = home_url();
-		$this->app['url']->forceRootUrl($url);
+		$url       = home_url();
+		$generator = $this->app['url'];
+
+		$generator instanceof SiteUrlGenerator ? $generator->useSiteRoot($url) : $generator->forceRootUrl($url);
 
 		if (!$this->isMultisite()) {
 			return;

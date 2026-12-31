@@ -32,7 +32,12 @@ use WPSPCORE\App\Auth\Access\CapabilityFallback;
 use WPSPCORE\App\Database\OptionModel;
 use WPSPCORE\App\Database\UserModel;
 use WPSPCORE\App\Exceptions\Handler as ExceptionHandler;
+use WPSPCORE\App\Http\Middleware\PreventRequestsDuringMaintenance;
 use WPSPCORE\App\Http\Middleware\ThrottleRequests;
+use WPSPCORE\App\Routes\Ajaxs\Ajaxs;
+use WPSPCORE\App\Routes\Apis\Apis;
+use WPSPCORE\App\Routes\FrontPages\FrontPages;
+use WPSPCORE\App\Routes\RewriteFrontPages\RewriteFrontPages;
 use WPSPCORE\App\Support\SharedState;
 use WPSPCORE\App\Traits\MiddlewareHeadersTrait;
 
@@ -242,18 +247,20 @@ trait RouteTrait {
 		$this->requestStash($request, $this->authorizationMessageKey(), null);
 		$this->requestStash($request, $this->middlewareHeadersKey('passed'), null);
 
+		// Cho phép truyền 1 middleware đơn lẻ (string / Closure) thay vì mảng.
+		// Không dùng (array) vì (array)$closure = [] → middleware bị bỏ qua.
+		if (!is_array($middlewares)) {
+			$middlewares = empty($middlewares) ? [] : [$middlewares];
+		}
+
+		$args        = (array)$args;
+		$middlewares = array_merge($this->maintenanceMiddleware($args['route'] ?? null), $middlewares);
+
 		// Không có middleware → pass
 		if (empty($middlewares)) {
 			return true;
 		}
 
-		// Cho phép truyền 1 middleware đơn lẻ (string / Closure) thay vì mảng.
-		// Không dùng (array) vì (array)$closure = [] → middleware bị bỏ qua.
-		if (!is_array($middlewares)) {
-			$middlewares = [$middlewares];
-		}
-
-		$args        = (array)$args;
 		$middlewares = $this->withoutExcludedMiddleware($middlewares, $args['route'] ?? null);
 
 		// Mỗi phần tử top-level là 1 block. Route PASS khi TẤT CẢ block PASS.
@@ -3741,6 +3748,15 @@ trait RouteTrait {
 	 * Chỉ có ở bản CORE
 	 * ---------------------------------------------------------------------
 	 */
+
+	/**
+	 * "php artisan down" chặn trang, REST và Ajax của plugin. Trang quản trị và các hook vẫn chạy.
+	 */
+	protected function maintenanceMiddleware($route): array {
+		$isPublic = $this instanceof Apis || $this instanceof Ajaxs || $this instanceof FrontPages || $this instanceof RewriteFrontPages;
+
+		return $isPublic && $route instanceof RouteData && !in_array($route->method, static::HOOK_METHODS, true) ? [PreventRequestsDuringMaintenance::class] : [];
+	}
 
 	/**
 	 * Middleware dạng class, viết theo kiểu WPSP hoặc kiểu Laravel:
