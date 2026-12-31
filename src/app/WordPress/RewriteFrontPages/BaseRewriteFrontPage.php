@@ -374,14 +374,33 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 	/**
 	 * Route đã khớp thì trang tồn tại, kể cả khi website không có Page "rewrite-front-pages": bỏ trạng thái 404
 	 * mà WP::handle_404() đã set.
+	 *
+	 * is_singular = true mà không có bài viết thì body_class() và template hierarchy đọc thuộc tính của null (PHP warning),
+	 * nên cần một queried object thay thế. global $post vẫn null.
 	 */
 	public function preventNotFound() {
 		global $wp_query;
 
 		if (get_query_var('is_rewrite') && $wp_query->is_404) {
 			$this->applyQueryFlags($wp_query);
+			$wp_query->queried_object    ??= $this->virtualPost();
+			$wp_query->queried_object_id ??= 0;
+			// Không in link REST tới bài viết không tồn tại (/wp/v2/pages/0).
+			add_filter('rest_queried_resource_route', fn($route) => get_queried_object_id() ? $route : '');
 			status_header(200);
 		}
+	}
+
+	/** Bài viết không có trong CSDL (ID = 0), đại diện cho route khi website không có Page tương ứng. */
+	protected function virtualPost(): \WP_Post {
+		return new \WP_Post((object)[
+			'ID'             => 0,
+			'post_type'      => $this->rewriteFrontPagePostType,
+			'post_name'      => $this->rewriteFrontPageSlug,
+			'comment_status' => 'closed',
+			'ping_status'    => 'closed',
+			'filter'         => 'raw',
+		]);
 	}
 
 	public function applyQueryFlags($query) {

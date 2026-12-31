@@ -112,7 +112,8 @@ abstract class BaseDeactivation extends BaseInstances {
 			echo $this->funcs->_view($this->view, [
 				'id'       => $this->name(),
 				'basename' => $this->basename(),
-				'title'    => $this->funcs->_getPluginData()['Name'],
+				// get_plugin_data() đã đổi "&" thành "&amp;", view sẽ escape lại.
+				'title'    => wp_specialchars_decode($this->funcs->_getPluginData()['Name'], ENT_QUOTES),
 				'reasons'  => $this->reasons(),
 				'action'   => $this->name(),
 				'nonce'    => wp_create_nonce($this->name()),
