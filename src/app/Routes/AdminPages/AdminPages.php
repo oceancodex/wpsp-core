@@ -40,7 +40,8 @@ class AdminPages extends BaseRoute {
 		$method   = $route->method;
 		$callback = $route->callback;
 
-		if (!empty($callback) && is_admin() && !wp_doing_ajax() && !wp_doing_cron() && !$this->funcs->_wantsJson()) {
+		// Không loại request muốn nhận JSON: jQuery và axios luôn gửi kèm header đó, kể cả khi mở trang hay gửi form của trang quản trị.
+		if (!empty($callback) && is_admin() && !wp_doing_ajax() && !wp_doing_cron()) {
 			if ($method == 'get') {
 				$this->executeMethodGet($route);
 			}
