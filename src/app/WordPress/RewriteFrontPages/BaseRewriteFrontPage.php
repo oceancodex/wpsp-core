@@ -385,6 +385,8 @@ abstract class BaseRewriteFrontPage extends BaseInstances {
 			$this->applyQueryFlags($wp_query);
 			$wp_query->queried_object    ??= $this->virtualPost();
 			$wp_query->queried_object_id ??= 0;
+			// Không in link RSS bình luận của trang: WordPress 6.4 đọc $post->comment_count trong khi $post là null.
+			add_filter('feed_links_extra_show_post_comments_feed', '__return_false');
 			// Không in link REST tới bài viết không tồn tại (/wp/v2/pages/0).
 			add_filter('rest_queried_resource_route', fn($route) => get_queried_object_id() ? $route : '');
 			status_header(200);
