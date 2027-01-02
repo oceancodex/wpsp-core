@@ -86,7 +86,8 @@ class Integration extends BaseInstances {
 				}
 			}
 		}
-		catch (\Exception $e) {
+		// Bắt cả \Error (vd: TypeError): một gói tích hợp hỏng không được làm sập cả website.
+		catch (\Throwable $e) {
 			if ($this->funcs->_isDebug()) {
 				error_log('['.$this->funcs->_config('app.name').']' . $e->getMessage());
 			}

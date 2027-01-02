@@ -32,6 +32,14 @@ class OptionQuery {
 
 		$this->filters[] = function(array $row) use ($column, $operator, $value) {
 			$current = $row[$column] ?? null;
+
+			// Như SQL: NULL không lớn hơn hay nhỏ hơn bất cứ giá trị nào.
+			if (($current === null || $value === null) && in_array($operator, ['>', '>=', '<', '<='], true)) {
+				return false;
+			}
+
+			[$current, $value] = [$this->toColumn($current), $this->toColumn($value)];
+
 			return match ($operator) {
 				'='        => $this->same($current, $value),
 				'!=', '<>' => !$this->same($current, $value),
@@ -161,7 +169,13 @@ class OptionQuery {
 
 	/** So sánh như cột trong database: '5' bằng 5, nhưng không để 'abc' bằng 0. */
 	protected function same($a, $b): bool {
+		[$a, $b] = [$this->toColumn($a), $this->toColumn($b)];
 		return is_scalar($a) && is_scalar($b) ? (string)$a === (string)$b : $a === $b;
+	}
+
+	/** Cột trong database lưu true / false là 1 / 0. */
+	protected function toColumn($value) {
+		return is_bool($value) ? (int)$value : $value;
 	}
 
 }

@@ -76,7 +76,21 @@ abstract class BaseSchedule extends BaseInstances {
 		add_action($hook, [$this, $this->callback_function . '!'], $this->extraParams['priority'] ?? 10, $this->extraParams['accepted_args'] ?? 1);
 
 		// Xóa schedule khi plugin bị hủy kích hoạt
-		register_deactivation_hook($this->funcs->_getMainFilePath(), function() use ($hook) {
+		register_deactivation_hook($this->funcs->_getMainFilePath(), function($networkWide = false) use ($hook) {
+			// Mỗi site con có lịch riêng: hủy kích hoạt toàn mạng thì phải xóa ở mọi site, không chỉ site đang mở.
+			if ($networkWide && is_multisite()) {
+				foreach (get_sites(['fields' => 'ids', 'number' => 0, 'network_id' => get_current_network_id()]) as $siteId) {
+					switch_to_blog($siteId);
+					try {
+						wp_unschedule_hook($hook);
+					}
+					finally {
+						restore_current_blog();
+					}
+				}
+				return;
+			}
+
 			wp_unschedule_hook($hook);
 //			$timestamp = wp_next_scheduled($hook);
 //			if ($timestamp) wp_unschedule_event($timestamp, $hook);

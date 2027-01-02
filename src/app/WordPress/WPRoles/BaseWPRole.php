@@ -60,8 +60,15 @@ abstract class BaseWPRole extends BaseInstances {
 			}
 
 			if ($role) {
-				foreach ($this->capabilities as $capability) {
-					if (!$role->has_cap($capability)) {
+				// Nhận cả hai cách khai báo: ['read', 'edit_posts'] và cách của WordPress ['read' => true, 'edit_posts' => false].
+				foreach ($this->capabilities as $key => $capability) {
+					if (is_string($key) && (is_bool($capability) || is_numeric($capability))) {
+						$grant = (bool)$capability;
+						if (($role->capabilities[$key] ?? null) !== $grant) {
+							$role->add_cap($key, $grant);
+						}
+					}
+					elseif (!$role->has_cap($capability)) {
 						$role->add_cap($capability);
 					}
 				}

@@ -659,7 +659,7 @@ class Funcs extends BaseInstances {
 		try {
 			$result = [];
 			foreach ($arr as $item) {
-				if ($value) {
+				if ($value !== null) {
 					if ($operator == 'equals') {
 						if (isset($item[$key]) && $item[$key] == $value) {
 							if ($single) {
@@ -1670,7 +1670,14 @@ class Funcs extends BaseInstances {
 	 */
 
 	public function _buildUrl($baseUrl = null, $args = []) {
-		$url = add_query_arg($args ?? [], $baseUrl ?? '');
+		$args = (array)($args ?? []);
+
+		// add_query_arg() không mã hóa giá trị, xem _route().
+		array_walk_recursive($args, function(&$value) {
+			$value = is_string($value) ? rawurlencode($value) : $value;
+		});
+
+		$url = add_query_arg($args, $baseUrl ?? '');
 		return $this->_sanitizeURL($url);
 	}
 
@@ -2106,7 +2113,8 @@ class Funcs extends BaseInstances {
 
 		// Nếu là chuỗi kiểu “1 year”, “6 months”, “2 weeks”...
 		try {
-			$interval = date_interval_create_from_date_string($value);
+			// Không dùng date_interval_create_from_date_string(): chuỗi sai thì nó phát warning thay vì ném exception.
+			$interval = \DateInterval::createFromDateString($value);
 			if ($interval instanceof \DateInterval) {
 				$future = $now->add($interval);
 				if ($future >= $now) {
@@ -2198,7 +2206,7 @@ class Funcs extends BaseInstances {
 	public function _removePrefixArrayKeys($array, $prefix = null) {
 		$results = [];
 		foreach ($array as $key => $value) {
-			$key           = preg_replace('/' . $prefix . '/iu', '', $key);
+			$key           = preg_replace('/^' . preg_quote((string)$prefix, '/') . '/iu', '', $key);
 			$results[$key] = $value;
 		}
 		return $results;
