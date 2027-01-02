@@ -87,53 +87,17 @@ class TransientStore extends TaggableStore implements LockProvider {
 	 */
 	public function add($key, $value, $seconds): bool {
 		$seconds = max(1, (int) $seconds);
-		$name    = $this->transientKey($key);
-		$payload = ['v' => $value, 'e' => time() + $seconds];
 
 		if ($this->usingObjectCache()) {
-			return (bool) wp_cache_add($name, $payload, $this->objectCacheGroup(), $seconds);
+			$payload = ['v' => $value, 'e' => time() + $seconds];
+			return (bool) wp_cache_add($this->transientKey($key), $payload, $this->objectCacheGroup(), $seconds);
 		}
 
-		if ($this->payload($key) !== null) {
-			return false;
-		}
-
-		if ($this->usesSitemeta()) {
-			// wp_sitemeta has no unique key: no atomic insert possible.
-			return $this->put($key, $value, $seconds);
-		}
-
-		global $wpdb;
-
-		$timeoutName = $this->timeoutPrefix() . $name;
-		$valueName   = $this->valuePrefix() . $name;
-
-		// Remove an expired timeout row left behind, then claim the key by inserting the timeout row.
-		$wpdb->query($wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value < %d",
-			$timeoutName,
-			time()
-		));
-
-		$wpdb->query($wpdb->prepare(
-			"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
-			$timeoutName,
-			(string) $payload['e']
-		));
-
-		if ((int) $wpdb->rows_affected !== 1) {
-			return false;
-		}
-
-		$wpdb->query($wpdb->prepare(
-			"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value), autoload = VALUES(autoload)",
-			$valueName,
-			maybe_serialize($payload)
-		));
-
-		$this->forgetOptionCaches([$timeoutName, $valueName]);
-
-		return true;
+		// Đọc lại từ nơi lưu trong khi giữ khoá, vì request khác có thể vừa ghi. Không lấy được khoá thì coi như chưa thêm.
+		return $this->whileLocked($key, function() use ($key, $value, $seconds) {
+			$this->forgetRuntimeCopy($key);
+			return $this->payload($key) === null && $this->put($key, $value, $seconds);
+		}, fn() => false);
 	}
 
 	public function increment($key, $value = 1): int|bool {
@@ -256,7 +220,8 @@ class TransientStore extends TaggableStore implements LockProvider {
 		$expiresAt = (int) ($raw['e'] ?? 0);
 
 		if ($expiresAt !== 0 && $expiresAt <= time()) {
-			$this->forget($key);
+			// Không xoá: request khác có thể vừa ghi giá trị mới vào đúng khoá này. WordPress tự dọn transient hết hạn mỗi ngày.
+			$this->forgetRuntimeCopy($key);
 			return null;
 		}
 
@@ -295,10 +260,13 @@ class TransientStore extends TaggableStore implements LockProvider {
 	 * Run a read-modify-write under a short lock (Laravel's DatabaseStore uses a transaction for this).
 	 */
 	protected function atomically($key, Closure $callback): mixed {
-		if (!$this->atomicIncrements) {
-			return $callback();
-		}
+		return $this->atomicIncrements ? $this->whileLocked($key, $callback, $callback) : $callback();
+	}
 
+	/**
+	 * $onTimeout: chạy khi request khác giữ khoá quá lâu.
+	 */
+	protected function whileLocked($key, Closure $callback, Closure $onTimeout): mixed {
 		$lock = $this->lock('incr:' . $key, 10);
 
 		if ($lock instanceof Lock) {
@@ -309,12 +277,19 @@ class TransientStore extends TaggableStore implements LockProvider {
 			return $lock->block(3, $callback);
 		}
 		catch (LockTimeoutException $e) {
-			return $callback();
+			return $onTimeout();
 		}
 	}
 
 	protected function getRaw(string $name): mixed {
-		return $this->network ? get_site_transient($name) : get_transient($name);
+		if ($this->usingObjectCache()) {
+			return $this->network ? get_site_transient($name) : get_transient($name);
+		}
+
+		// get_transient() xoá dòng hết hạn ngay khi đọc, có thể xoá nhầm giá trị mới của request khác. Hạn dùng đã có trong 'e'.
+		$option = $this->valuePrefix() . $name;
+
+		return $this->network ? get_site_option($option) : get_option($option);
 	}
 
 	protected function setRaw(string $name, $value, int $ttl): bool {

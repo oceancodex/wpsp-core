@@ -50,7 +50,7 @@ class TransientLock extends Lock {
 				if ($expiresAt <= time()) {
 					global $wpdb;
 
-					$wpdb->query($wpdb->prepare(
+					$this->runQuery($wpdb->prepare(
 						"DELETE FROM {$this->table} WHERE option_name = %s AND option_value = %s",
 						$this->key(),
 						$current
@@ -71,22 +71,21 @@ class TransientLock extends Lock {
 	public function release(): bool {
 		global $wpdb;
 
-		$wpdb->query($wpdb->prepare(
+		// Phải thử lại: không xoá được thì khoá còn nằm đó tới khi hết hạn, các request khác phải chờ.
+		return $this->runQuery($wpdb->prepare(
 			"DELETE FROM {$this->table} WHERE option_name = %s AND option_value LIKE %s",
 			$this->key(),
 			$wpdb->esc_like($this->owner . '|') . '%'
-		));
-
-		return (int) $wpdb->rows_affected > 0;
+		), 10) > 0;
 	}
 
 	public function forceRelease(): void {
 		global $wpdb;
 
-		$wpdb->query($wpdb->prepare(
+		$this->runQuery($wpdb->prepare(
 			"DELETE FROM {$this->table} WHERE option_name = %s",
 			$this->key()
-		));
+		), 10);
 	}
 
 	protected function getCurrentOwner(): ?string {
@@ -107,7 +106,7 @@ class TransientLock extends Lock {
 	public function pruneExpiredLocks(): void {
 		global $wpdb;
 
-		$wpdb->query($wpdb->prepare(
+		$this->runQuery($wpdb->prepare(
 			"DELETE FROM {$this->table} WHERE option_name LIKE %s AND CAST(SUBSTRING_INDEX(option_value, '|', -1) AS UNSIGNED) BETWEEN 1 AND %d",
 			$wpdb->esc_like($this->keyPrefix) . '%',
 			time()
@@ -123,15 +122,31 @@ class TransientLock extends Lock {
 
 		$expiresAt = time() + ($this->seconds > 0 ? $this->seconds : $this->defaultTimeoutInSeconds);
 
-		// Nhiều request giành cùng một khoá thì MySQL có thể huỷ bớt câu lệnh (deadlock). Đó chỉ là chưa lấy được khoá,
-		// block() sẽ thử lại, nên không để WordPress in lỗi ra trang hay ghi vào debug.log.
-		$suppressed = $wpdb->suppress_errors(true);
-
-		$wpdb->query($wpdb->prepare(
+		return $this->runQuery($wpdb->prepare(
 			"INSERT IGNORE INTO {$this->table} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
 			$this->key(),
 			$this->owner . '|' . $expiresAt
-		));
+		)) === 1;
+	}
+
+	/**
+	 * Chạy câu lệnh, trả về số dòng thay đổi.
+	 *
+	 * Nhiều request giành cùng một khoá thì MySQL có thể huỷ bớt câu lệnh (deadlock). Khi lấy khoá, đó chỉ là chưa lấy được,
+	 * block() sẽ thử lại, nên không để WordPress in lỗi ra trang hay ghi vào debug.log.
+	 */
+	protected function runQuery(string $query, int $attempts = 1): int {
+		global $wpdb;
+
+		$suppressed = $wpdb->suppress_errors(true);
+
+		do {
+			$wpdb->query($query);
+			$retry = --$attempts > 0 && $wpdb->last_error && $this->causedByConcurrency($wpdb->last_error);
+			if ($retry) {
+				usleep(random_int(1000, 10000));
+			}
+		} while ($retry);
 
 		$wpdb->suppress_errors($suppressed);
 
@@ -140,7 +155,7 @@ class TransientLock extends Lock {
 			$wpdb->print_error($wpdb->last_error);
 		}
 
-		return (int) $wpdb->rows_affected === 1;
+		return $wpdb->last_error ? 0 : (int) $wpdb->rows_affected;
 	}
 
 	/**
