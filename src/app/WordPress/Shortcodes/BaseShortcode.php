@@ -48,18 +48,29 @@ abstract class BaseShortcode extends BaseInstances {
 		if ($shortcode) {
 			// Register shortcode with dependency injection.
 			add_shortcode($shortcode, function($atts, $content, $tag) use ($shortcode) {
-				return $this->autoResolveAndCall(
-					$this->path,
-					$shortcode,
-					$this->request->getRequestUri(),
-					$this,
-					$this->callback_function,
-					[
-						'atts'    => $atts,
-						'content' => $content,
-						'tag'     => $tag,
-					]
-				);
+				// Nội dung tự in ra (echo, wp_nav_menu(), get_template_part()...) cũng phải nằm đúng chỗ của shortcode.
+				// Không giữ lại thì nó ra đầu trang, và làm hỏng JSON của REST API: Gutenberg báo lưu thất bại.
+				ob_start();
+
+				try {
+					$html = $this->autoResolveAndCall(
+						$this->path,
+						$shortcode,
+						$this->request->getRequestUri(),
+						$this,
+						$this->callback_function,
+						[
+							'atts'    => $atts,
+							'content' => $content,
+							'tag'     => $tag,
+						]
+					);
+				}
+				finally {
+					$printed = ob_get_clean();
+				}
+
+				return $printed . $html;
 			});
 		}
 	}

@@ -26,7 +26,7 @@ class {{ class_name }} extends BaseShortcode {
 	 */
 
 	public function index($atts, $content, $tag, Request $request) {
-		// Shortcode phải return nội dung. Dùng echo thì chữ hiện ở đầu bài viết, không đúng chỗ đặt shortcode.
+		// Shortcode nên return nội dung. Phần echo cũng được giữ đúng chỗ, nhưng luôn đứng trước phần return.
 		return 'Request URL: ' . esc_html($request->url()) . Funcs::view('shortcodes.{{ name }}')->render();
 	}
 

@@ -135,7 +135,8 @@ class RouteRemapCommand extends Command {
 
 		if ($pluginActivated === true) {
 			passthru(
-				'php artisan route:remap --ignore-active-plugin'
+				escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->funcs->_getMainPath('artisan'))
+				. ' route:remap --ignore-active-plugin'
 				. ($this->option('ide') ? ' --ide=' . escapeshellarg(strtolower($this->option('ide') ?? '')) : '')
 				. ' 2>&1',
 				$exitCode

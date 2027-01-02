@@ -51,7 +51,7 @@ class RouteWatchCommand extends Command {
 				$this->warn('Change detected. Remapping...');
 
 				passthru(
-					'php ' . escapeshellarg($mainPath . '/artisan')
+					escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($mainPath . '/artisan')
 					. ' route:remap'
 					. $ideStr
 					. ' 2>&1'
