@@ -29,6 +29,7 @@ use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Timebox;
 use WPSPCORE\App\Auth\Access\CapabilityFallback;
+use WPSPCORE\App\Exceptions\BootstrapCacheException;
 use WPSPCORE\App\Http\Middleware\WPSPStartSession;
 use WPSPCORE\App\Integrations\LaravelDebugbar\EventsCollectorProvider;
 use WPSPCORE\App\Integrations\LaravelDebugbar\TimedDispatcher;
@@ -248,6 +249,11 @@ abstract class WPSP extends BaseInstances {
 
 		// Cần config để biết có bật không, và phải xong trước khi provider của package chạy.
 		$this->application->afterBootstrapping(LoadConfiguration::class, function($app) {
+			// Git và nhiều công cụ deploy bỏ qua thư mục trống. Thiếu bootstrap/cache thì Laravel không khởi động được.
+			foreach ([$app->getCachedPackagesPath(), $app->getCachedServicesPath()] as $file) {
+				is_dir(dirname($file)) || @mkdir(dirname($file), 0755, true);
+			}
+
 			// Laravel vừa đổi múi giờ của PHP theo config('app.timezone'). WordPress và mọi plugin khác cần PHP luôn ở UTC,
 			// nên trả lại UTC. config('app.timezone') vẫn dùng để hiển thị và để tính giờ chạy của lịch (Schedule).
 			date_default_timezone_set('UTC');
@@ -286,12 +292,29 @@ abstract class WPSP extends BaseInstances {
 
 		// bootstrapWith() đánh dấu "đã bootstrap" để Kernel không nạp lại config
 		// (nạp lại sẽ làm mất config mặc định mà các package đã gộp vào).
-		$this->application->bootstrapWith([
-			LoadEnvironmentVariables::class,
-			LoadConfiguration::class,
-			RegisterFacades::class,
-			RegisterProviders::class,
-		]);
+		try {
+			$this->application->bootstrapWith([
+				LoadEnvironmentVariables::class,
+				LoadConfiguration::class,
+				RegisterFacades::class,
+				RegisterProviders::class,
+			]);
+		}
+		catch (\Exception $e) {
+			// Illuminate\Foundation\PackageManifest và ProviderRepository ném \Exception thường, chỉ nhận ra được qua nội dung.
+			if (!str_contains($e->getMessage(), 'directory must be present and writable')) {
+				throw $e;
+			}
+
+			// Plugin dừng ở đây: bỏ những gì đã đăng ký và trả lại biến môi trường cho plugin WPSP khác.
+			if (function_exists('remove_action')) {
+				remove_action('init', [$this, 'syncLocale'], 0);
+				remove_action('change_locale', [$this, 'syncLocale'], 0);
+			}
+			SharedEnv::booted();
+
+			throw new BootstrapCacheException($e->getMessage(), 0, $e);
+		}
 	}
 
 	/**

@@ -792,6 +792,7 @@ class Funcs extends BaseInstances {
 		}
 
 		$defines = [];
+		$dynamic = false;
 		$tokens  = token_get_all(file_get_contents($file));
 
 		$count = count($tokens);
@@ -835,26 +836,80 @@ class Funcs extends BaseInstances {
 					$j++;
 				}
 
-				if (!is_array($tokens[$j]) || $tokens[$j][0] !== T_CONSTANT_ENCAPSED_STRING) {
+				$value = $this->wpConfigString($tokens, $j);
+
+				if ($value === null || isset($defines[$key])) {
+					$dynamic = $dynamic || str_starts_with($key, 'DB_');
 					continue;
 				}
-				$value = trim($tokens[$j][1], "\"'");
 
 				$defines[$key] = $value;
 			}
+
+			// $table_prefix là biến, không phải define(): đọc riêng để biết tiền tố bảng khi WordPress chưa được nạp.
+			if (is_array($tokens[$i]) && $tokens[$i][0] === T_VARIABLE && $tokens[$i][1] === '$table_prefix') {
+				$j = $i + 1;
+				while ($j < $count && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) {
+					$j++;
+				}
+
+				if ($j >= $count || $tokens[$j] !== '=') {
+					continue;
+				}
+
+				$j++;
+				while ($j < $count && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) {
+					$j++;
+				}
+
+				$value = $this->wpConfigString($tokens, $j);
+
+				if ($value === null || isset($defines['table_prefix'])) {
+					$dynamic = true;
+					continue;
+				}
+
+				$defines['table_prefix'] = $value;
+			}
 		}
 
-		// $table_prefix là biến, không phải define(): đọc riêng để biết tiền tố bảng khi WordPress chưa được nạp.
-		if (preg_match('/^\s*\$table_prefix\s*=\s*([\'"])(\w*)\1\s*;/m', file_get_contents($file), $matches)) {
-			$defines['table_prefix'] = $matches[2];
-		}
-
-		// Giá trị không được ghi thẳng trong tệp: phải chạy tệp mới biết. Hàm này chỉ có trong artisan (xem ArtisanHelpers.php).
-		if (function_exists('runWPConfig') && !isset($defines['DB_NAME'], $defines['DB_USER'], $defines['DB_PASSWORD'], $defines['DB_HOST'])) {
+		// Giá trị không được ghi thẳng trong tệp, hoặc được khai báo nhiều lần (if/else): phải chạy tệp mới biết.
+		// Hàm này chỉ có trong artisan (xem ArtisanHelpers.php).
+		if (
+			function_exists('runWPConfig')
+			&& ($dynamic || !isset($defines['DB_NAME'], $defines['DB_USER'], $defines['DB_PASSWORD'], $defines['DB_HOST'], $defines['table_prefix']))
+		) {
 			$defines = runWPConfig($file) + $defines;
 		}
 
 		return $defines;
+	}
+
+	/**
+	 * Giá trị của chuỗi ở vị trí $index, hoặc null nếu phải chạy PHP mới biết: biến, hàm, chuỗi nối, ký tự đặc biệt trong "...".
+	 */
+	private function wpConfigString(array $tokens, int $index): ?string {
+		$token = $tokens[$index] ?? null;
+		if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING) {
+			return null;
+		}
+
+		do {
+			$next = $tokens[++$index] ?? null;
+		}
+		while (is_array($next) && in_array($next[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true));
+
+		if (!in_array($next, [')', ',', ';'], true)) {
+			return null;
+		}
+
+		$value = substr($token[1], 1, -1);
+
+		return match (true) {
+			$token[1][0] === "'"                                => preg_replace("/\\\\(['\\\\])/", '$1', $value),
+			$token[1][0] === '"' && !str_contains($value, '\\') => $value,
+			default                                             => null,
+		};
 	}
 
 	/*
